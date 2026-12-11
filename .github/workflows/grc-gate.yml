@@ -1,0 +1,207 @@
+name: grc-gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: grc-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  AWS_PAGER: ""
+  TF_IN_AUTOMATION: "true"
+  EVIDENCE_VAULT: ${{ vars.EVIDENCE_VAULT }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  grc-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Reject external pull requests
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "External PRs cannot execute the credentialed pipeline."
+          exit 1
+
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_ARN || vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: grc-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: 1.16.5
+          terraform_wrapper: false
+
+      - name: Install Conftest
+        run: |
+          cd "$RUNNER_TEMP"
+          FILE="conftest_0.71.1_Linux_x86_64.tar.gz"
+          curl -fsSLO "https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/$FILE"
+          echo "c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  $FILE" | sha256sum -c -
+          sudo tar -xzf "$FILE" -C /usr/local/bin conftest
+          conftest --version
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.6
+
+      - name: Plan
+        id: plan
+        run: |
+          rm -f terraform/tfplan terraform/plan.json
+          rm -f evidence/capstone/conftest-results.json
+
+          terraform -chdir=terraform init -input=false -lockfile=readonly
+          terraform -chdir=terraform validate
+
+          terraform -chdir=terraform plan \
+            -input=false \
+            -lock-timeout=5m \
+            -out=tfplan \
+            > "$RUNNER_TEMP/plan.log" 2>&1
+
+      - name: Policy Check
+        id: policy
+        run: |
+          EXIT=0
+          bash scripts/policy-gate.sh \
+            --workspace terraform \
+            > "$RUNNER_TEMP/policy.log" 2>&1 || EXIT=$?
+
+          REPORT="evidence/capstone/conftest-results.json"
+
+          if [[ $EXIT -eq 0 && -s "$REPORT" ]]; then
+            echo "completed=true" >> "$GITHUB_OUTPUT"
+            echo "outcome=pass" >> "$GITHUB_OUTPUT"
+            echo "Policy gate: PASS"
+          elif [[ $EXIT -eq 1 && -s "$REPORT" ]] && \
+            jq -e 'any(.[]; ((.failures // []) | length) > 0)' "$REPORT" > /dev/null; then
+            echo "completed=true" >> "$GITHUB_OUTPUT"
+            echo "outcome=fail" >> "$GITHUB_OUTPUT"
+            echo "Policy gate: FAIL"
+          else
+            echo "Policy evaluation incomplete or invalid."
+            exit 2
+          fi
+
+          exit "$EXIT"
+
+      - name: Apply
+        id: apply
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          terraform -chdir=terraform apply \
+            -input=false \
+            -lock-timeout=5m \
+            tfplan \
+            > "$RUNNER_TEMP/apply.log" 2>&1
+
+      - name: Capture Evidence
+        id: capture
+        if: ${{ !cancelled() && steps.policy.outputs.completed == 'true' }}
+        env:
+          POLICY_OUTCOME: ${{ steps.policy.outputs.outcome }}
+          APPLY_OUTCOME: ${{ steps.apply.outcome }}
+        run: |
+          bash scripts/capture-evidence.sh \
+            "$GITHUB_RUN_ID" \
+            "$GITHUB_RUN_ATTEMPT" \
+            "$POLICY_OUTCOME" \
+            "$APPLY_OUTCOME"
+
+      - name: Sign
+        id: sign
+        if: ${{ !cancelled() && steps.capture.outcome == 'success' }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          DIR="evidence/capstone/run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          BUNDLE="evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${SHA}.tar.gz"
+
+          cosign sign-blob --yes \
+            --bundle "$DIR/$BUNDLE.sig.bundle" \
+            "$DIR/$BUNDLE"
+
+      - name: Upload
+        id: upload
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          DIR="evidence/capstone/run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          BUNDLE="evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${SHA}.tar.gz"
+          PREFIX="runs/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
+
+          upload() {
+            aws s3api put-object \
+              --bucket "$EVIDENCE_VAULT" \
+              --key "$PREFIX/$1" \
+              --body "$DIR/$1" \
+              --checksum-algorithm SHA256 \
+              --output json |
+              jq -er '.VersionId | strings | select(length > 0 and . != "null")'
+          }
+
+          VERSION=$(upload "$BUNDLE")
+          HASH_VERSION=$(upload "$BUNDLE.sha256")
+          SIG_VERSION=$(upload "$BUNDLE.sig.bundle")
+
+          jq -n \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg vault "$EVIDENCE_VAULT" \
+            --arg commit "$SHA" \
+            --arg bundle_key "$PREFIX/$BUNDLE" \
+            --arg version_id "$VERSION" \
+            --arg sha256_version_id "$HASH_VERSION" \
+            --arg signature_version_id "$SIG_VERSION" \
+            --arg sha256 "$(cat "$DIR/$BUNDLE.sha256")" \
+            '{
+              run_id: $run_id,
+              run_attempt: $run_attempt,
+              vault: $vault,
+              commit: $commit,
+              bundle_key: $bundle_key,
+              version_id: $version_id,
+              sha256_version_id: $sha256_version_id,
+              signature_version_id: $signature_version_id,
+              sha256: $sha256
+            }' > "$DIR/receipt.json"
+
+          upload receipt.json > /dev/null
+
+      - name: Execution Summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "## GRC Evidence Pipeline"
+            echo "- Plan: ${{ steps.plan.outcome }}"
+            echo "- Policy Check: ${{ steps.policy.outcome }}"
+            echo "- Apply: ${{ steps.apply.outcome }}"
+            echo "- Capture: ${{ steps.capture.outcome }}"
+            echo "- Sign: ${{ steps.sign.outcome }}"
+            echo "- Upload: ${{ steps.upload.outcome }}"
+            echo "- Run: $GITHUB_RUN_ID"
+            echo "- Attempt: $GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_STEP_SUMMARY"
