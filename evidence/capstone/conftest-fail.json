@@ -1,0 +1,35 @@
+[
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.s3_encryption",
+		"successes": 0,
+		"failures": [
+			{
+				"msg": "[CC6.1] GAP-01: Uploads bucket must use SSE-KMS with the workload CMK.",
+				"metadata": {
+					"query": "data.compliance.s3_encryption.deny"
+				}
+			}
+		]
+	},
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.dynamodb_encryption",
+		"successes": 1
+	},
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.s3_tls",
+		"successes": 1
+	},
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.lambda_vpc",
+		"successes": 1
+	},
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.lambda_iam",
+		"successes": 1
+	}
+]

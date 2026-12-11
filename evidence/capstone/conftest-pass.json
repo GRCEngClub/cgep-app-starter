@@ -1,0 +1,27 @@
+[
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.s3_encryption",
+		"successes": 1
+	},
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.dynamodb_encryption",
+		"successes": 1
+	},
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.s3_tls",
+		"successes": 1
+	},
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.lambda_vpc",
+		"successes": 1
+	},
+	{
+		"filename": "terraform/plan.json",
+		"namespace": "compliance.lambda_iam",
+		"successes": 1
+	}
+]
