@@ -1,0 +1,47 @@
+name: Terraform validation
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/terraform-validation.yml'
+      - '.terraform-version'
+      - 'Makefile'
+      - 'terraform/**'
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/terraform-validation.yml'
+      - '.terraform-version'
+      - 'Makefile'
+      - 'terraform/**'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read pinned Terraform version
+        id: terraform-version
+        run: echo "version=$(tr -d '\r\n' < .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ steps.terraform-version.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+        working-directory: terraform
+
+      - name: Initialize providers without backend access
+        run: terraform init -backend=false -input=false -lockfile=readonly
+        working-directory: terraform
+
+      - name: Validate configuration
+        run: terraform validate
+        working-directory: terraform

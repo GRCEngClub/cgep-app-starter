@@ -3,17 +3,23 @@
 # Set AWS_PROFILE in your shell before running, or pass on the command line:
 #   make deploy AWS_PROFILE=my-sandbox
 AWS_PROFILE ?= default
+TERRAFORM_VERSION := $(strip $(shell cat .terraform-version 2>/dev/null))
 
 # Resolve Terraform explicitly so make recipes work even if /bin/sh has a
 # different PATH than the interactive zsh shell.
 TERRAFORM := $(or \
 	$(shell command -v terraform 2>/dev/null), \
-	$(shell test -x "$(HOME)/.local/terraform-1.17.3/terraform" && echo "$(HOME)/.local/terraform-1.17.3/terraform"), \
+	$(shell test -x "$(HOME)/.local/terraform-$(TERRAFORM_VERSION)/terraform" && echo "$(HOME)/.local/terraform-$(TERRAFORM_VERSION)/terraform"), \
 	$(shell test -x /opt/homebrew/bin/terraform && echo /opt/homebrew/bin/terraform), \
 	$(shell test -x /usr/local/bin/terraform && echo /usr/local/bin/terraform))
 
 ifeq ($(strip $(TERRAFORM)),)
 $(error Terraform not found. Install it or set TERRAFORM=/path/to/terraform)
+endif
+
+TERRAFORM_ACTUAL_VERSION := $(shell $(TERRAFORM) version 2>/dev/null | sed -n '1s/^Terraform v//p')
+ifneq ($(TERRAFORM_ACTUAL_VERSION),$(TERRAFORM_VERSION))
+$(error Terraform $(TERRAFORM_VERSION) is required by .terraform-version; found $(TERRAFORM_ACTUAL_VERSION))
 endif
 
 # If your profile is AWS SSO-based, the Terraform provider can't always
