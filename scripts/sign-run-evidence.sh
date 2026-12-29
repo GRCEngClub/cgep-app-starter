@@ -41,15 +41,29 @@ API_VERIFY_OUTCOME="${API_VERIFY_OUTCOME:-skipped}"
 CAPTURE_OUTCOME="${CAPTURE_OUTCOME:-skipped}"
 POLICY_GATE_PASSED="${POLICY_GATE_PASSED:-false}"
 CREATED_AT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+EVIDENCE_REPOSITORY="${EVIDENCE_REPOSITORY:-${GITHUB_REPOSITORY:-unknown}}"
+EVIDENCE_COMMIT_SHA="${EVIDENCE_COMMIT_SHA:-${GITHUB_SHA:-unknown}}"
+EVIDENCE_EVENT_NAME="${EVIDENCE_EVENT_NAME:-${GITHUB_EVENT_NAME:-unknown}}"
+EVIDENCE_REF="${EVIDENCE_REF:-${GITHUB_REF:-unknown}}"
+EVIDENCE_RUN_ID="${EVIDENCE_RUN_ID:-${GITHUB_RUN_ID:-unknown}}"
+EVIDENCE_RUN_ATTEMPT="${EVIDENCE_RUN_ATTEMPT:-${GITHUB_RUN_ATTEMPT:-unknown}}"
+COLLECTOR_RUN_ID="${COLLECTOR_RUN_ID:-${GITHUB_RUN_ID:-unknown}}"
+COLLECTOR_RUN_ATTEMPT="${COLLECTOR_RUN_ATTEMPT:-${GITHUB_RUN_ATTEMPT:-unknown}}"
+source_run_json="null"
+if [[ -s "$EVIDENCE_DIR/pr-run.json" ]]; then
+  source_run_json="$(jq -c '.' "$EVIDENCE_DIR/pr-run.json")"
+fi
 
 jq -n \
-  --arg repository "${GITHUB_REPOSITORY:-unknown}" \
-  --arg commit_sha "${GITHUB_SHA:-unknown}" \
-  --arg event_name "${GITHUB_EVENT_NAME:-unknown}" \
-  --arg ref "${GITHUB_REF:-unknown}" \
+  --arg repository "$EVIDENCE_REPOSITORY" \
+  --arg commit_sha "$EVIDENCE_COMMIT_SHA" \
+  --arg event_name "$EVIDENCE_EVENT_NAME" \
+  --arg ref "$EVIDENCE_REF" \
   --arg created_at_utc "$CREATED_AT_UTC" \
-  --arg run_id "${GITHUB_RUN_ID:-unknown}" \
-  --arg run_attempt "${GITHUB_RUN_ATTEMPT:-unknown}" \
+  --arg run_id "$EVIDENCE_RUN_ID" \
+  --arg run_attempt "$EVIDENCE_RUN_ATTEMPT" \
+  --arg collector_run_id "$COLLECTOR_RUN_ID" \
+  --arg collector_run_attempt "$COLLECTOR_RUN_ATTEMPT" \
   --arg terraform "$terraform_version" \
   --arg conftest "$conftest_version" \
   --arg cosign "$cosign_version" \
@@ -61,6 +75,7 @@ jq -n \
   --arg api_verify_outcome "$API_VERIFY_OUTCOME" \
   --arg capture_outcome "$CAPTURE_OUTCOME" \
   --arg gate_passed "$POLICY_GATE_PASSED" \
+  --argjson source_run "$source_run_json" \
   --slurpfile plan "$EVIDENCE_DIR/plan-summary.json" \
   --slurpfile policy "$EVIDENCE_DIR/policy-results.json" \
   '{
@@ -72,6 +87,10 @@ jq -n \
     created_at_utc: $created_at_utc,
     run_id: $run_id,
     run_attempt: $run_attempt,
+    collector_run: {
+      run_id: $collector_run_id,
+      run_attempt: $collector_run_attempt
+    },
     tools: {
       terraform: $terraform,
       conftest: $conftest,
@@ -92,7 +111,8 @@ jq -n \
       configuration_capture: $capture_outcome
     },
     plan_summary: $plan[0],
-    policy_results: $policy[0]
+    policy_results: $policy[0],
+    source_run: $source_run
   }' >"$EVIDENCE_DIR/manifest.json"
 
 files=(
@@ -100,6 +120,9 @@ files=(
   policy-results.json
   plan-summary.json
 )
+if [[ -s "$EVIDENCE_DIR/pr-run.json" ]]; then
+  files+=(pr-run.json)
+fi
 for file in \
   uploads-encryption.json \
   uploads-versioning.json \

@@ -54,7 +54,8 @@ test_gap04_rejects_suspended_versioning_without_planned_ids if {
   }
   denials := deny with input as plan
   count(denials) == 1
-  contains(denials[0], "164.308(a)(7)")
+  some denial in denials
+  contains(denial, "164.308(a)(7)")
 }
 
 test_gap04_rejects_versioning_for_unrelated_bucket if {

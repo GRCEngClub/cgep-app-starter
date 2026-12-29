@@ -23,6 +23,8 @@ if ! command -v jq >/dev/null; then
 fi
 
 mode="${POLICY_GATE_MODE:-full}"
+required_controls=6
+required_checks=7
 case "$mode" in
   full)
     expected_controls=6
@@ -45,8 +47,8 @@ gate_exit=2
 plan_exit=2
 results_valid=false
 
-if [[ "$found_controls" == "$expected_controls" &&
-  "$found_checks" == "$expected_checks" &&
+if [[ "$found_controls" == "$required_controls" &&
+  "$found_checks" == "$required_checks" &&
   -s "$PLAN_JSON" ]] &&
   command -v conftest >/dev/null &&
   [[ -f "$ROOT_DIR/scripts/policy-gate.sh" ]]; then
@@ -131,11 +133,13 @@ if [[ "$results_valid" == true ]]; then
     }' >"$REPORT"
 else
   jq -n \
+    --arg validation_mode "$mode" \
     --argjson gate_exit_code "$gate_exit" \
     --argjson plan_test_exit_code "$plan_exit" \
     --argjson control_count "$expected_controls" \
     --argjson check_count "$expected_checks" \
     '{
+      validation_mode: $validation_mode,
       status: "failed",
       policy_gate_exit_code: $gate_exit_code,
       plan_test_exit_code: $plan_test_exit_code,

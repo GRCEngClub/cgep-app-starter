@@ -2,15 +2,6 @@
   <img src="./assets/acme-health.png" alt="Acme Health" width="400">
 </p>
 
-# Capstone Assessment
-
-**Organization:** Acme Health  
-**Environment:** AWS  
-**Prepared by:** Taylor Newman  
-**Department:** GRC Engineering  
-
----
-
 # HIPAA risk-reduction plan and results
 
 HIPAA is the primary framework for this patient-intake workload because it stores and transmits protected health information (PHI). The controls below are engineering safeguards mapped to selected HIPAA Security Rule provisions; a customer-managed key, object versioning, and private networking are not, by themselves, evidence of HIPAA compliance. This work does not establish that Acme Health is compliant: the full administrative, physical, and technical safeguard program, risk analysis, policies, workforce controls, business associate arrangements, and operating evidence are outside this repository.
@@ -47,32 +38,37 @@ These are separate from the workload stores and use a separate rotating evidence
 
 ## CI identity, signed evidence, and OSCAL traceability
 
-The single `grc-gate.yml` workflow runs for pull requests to `main` and pushes to `main`. PRs run offline Terraform validation and fixture policy tests only; they receive no AWS credentials or OIDC token. A protected-main push checks out the pushed (merged) SHA, creates one saved plan, exports that exact plan to private runner-temporary JSON, and runs the full Rego suite, compliant fixture, synthetic regressions, and Conftest policy set against it. Only a successful policy gate can apply `tfplan`, on the same runner; the workflow then verifies the API. Regardless of a trusted run's policy/apply outcome, the Sign and Upload stages attempt to preserve a sanitized record, while a final decision keeps any earlier failure red.
+The single `grc-gate.yml` workflow runs for pull requests to `main`, pushes to `main`, and completion of its own PR runs. PR jobs make a credentialless offline Terraform plan and check GAP-04 against that plan; they have neither AWS credentials nor `id-token: write`, and Apply is explicitly skipped. The required PR check fails closed if planning, policy evaluation, or evidence artifact creation fails. A separate `workflow_run` collector defined on trusted `main` downloads only that run's bounded artifact, validates and sanitizes it without checking out or executing PR code, then signs and uploads the record under the PR-specific prefix. A push to protected `main` re-plans the merged SHA, saves one plan, exports that exact plan to private runner-temporary JSON, and runs the full Rego suite, compliant fixture, synthetic regressions, and Conftest policy set against it. Only a successful policy gate can apply `tfplan`, on the same runner; the workflow then verifies the API. Trusted main runs preserve sanitized evidence after policy/apply failures, while the final decision keeps any earlier failure red.
 
-The signed archive contains only `manifest.json`, normalized policy results and safe plan action counts, plus the reviewed configuration-only evidence files when capture succeeds. It excludes state, raw plans, credentials, request bodies, and unreviewed runner files. Cosign keyless-signs the archive using the pinned official installer and release, following [Sigstore's Cosign installation instructions](https://docs.sigstore.dev/cosign/system_config/installation/); the archive checksum, signature bundle, and a run/attempt-specific S3 version receipt are uploaded to the private vault. Each uploaded object's exact S3 version ID is recorded in the receipt (the receipt's own version ID is emitted in the workflow summary because a receipt cannot contain its own version ID). Upload or signing failures fail the workflow, and successful upload never masks a policy denial or failed/skipped apply.
+The signed archive contains only a sanitized `manifest.json`, normalized policy results and safe plan action counts, plus the reviewed configuration-only evidence files when capture succeeds. PR records also retain the source run/attempt, PR number, source and merge SHAs, tool versions, and explicit skipped-apply outcome. It excludes state, raw plans, credentials, request bodies, and unreviewed runner files. Cosign keyless-signs the archive using the pinned installer and release, following [Sigstore's Cosign installation instructions](https://docs.sigstore.dev/cosign/system_config/installation/). The archive checksum, signature bundle, and version receipt are uploaded to `main/<run-id>/<attempt>/` or `pr/<source-run-id>/<attempt>/` in the private vault. Each artifact's exact S3 version ID is recorded in the receipt; the receipt's own version ID is emitted in the corresponding Actions run summary because a receipt cannot contain its own version ID. Upload or signing failures fail the workflow, and successful upload never masks a policy denial or failed/skipped apply.
 
-`terraform/oidc-trust.tf` limits federation to the exact default GitHub OIDC subject for the configured owner/repository IDs on `refs/heads/main`, with audience `sts.amazonaws.com`. It does not use a GitHub environment, so the subject is `repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main`. The workflow has a matching main-branch job guard, and `main` must be protected against unreviewed changes. To bootstrap before the first workflow run, use a trusted sandbox AWS session:
+`terraform/oidc-trust.tf` defines three separate roles: a main-branch deployment role, a main evidence writer restricted to `main/*`, and a PR evidence writer restricted to `pr/*`. The main roles trust the configured ID-bound subject for `refs/heads/main`; the PR writer trusts only the repository's `pr-evidence` GitHub environment subject. All use audience `sts.amazonaws.com`. Protect `main` against unreviewed changes and require the `pull-request-check` status before merging. Create the `pr-evidence` environment in repository settings. To bootstrap the roles from a trusted sandbox AWS session:
 
 ```bash
 gh api repos/OWNER/REPO --jq '"owner_id=\(.owner.id) repository_id=\(.id)"'
 terraform -chdir=terraform init -input=false
 terraform -chdir=terraform plan -input=false \
   -target=aws_iam_role.github_actions \
+  -target=aws_iam_role.github_evidence_main \
+  -target=aws_iam_role_policy.github_evidence_main \
+  -target=aws_iam_role.github_evidence_pr \
+  -target=aws_iam_role_policy.github_evidence_pr \
   -var='github_repository=OWNER/REPO' \
   -var='github_owner_id=OWNER_ID' \
   -var='github_repository_id=REPOSITORY_ID' \
   -out=oidc-bootstrap.tfplan
 terraform -chdir=terraform show oidc-bootstrap.tfplan
 terraform -chdir=terraform apply -input=false oidc-bootstrap.tfplan
-terraform -chdir=terraform output -raw github_actions_role_arn
 gh variable set AWS_ROLE_ARN --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw github_actions_role_arn)"
+gh variable set AWS_EVIDENCE_MAIN_ROLE_ARN --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw github_evidence_main_role_arn)"
+gh variable set AWS_EVIDENCE_PR_ROLE_ARN --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw github_evidence_pr_role_arn)"
 gh variable set AWS_REGION --repo OWNER/REPO --body us-east-1
-gh variable set EVIDENCE_BUCKET --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw evidence_bucket)"
+gh variable set VAULT --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw evidence_bucket)"
 gh variable set OIDC_OWNER_ID --repo OWNER/REPO --body OWNER_ID
 gh variable set OIDC_REPOSITORY_ID --repo OWNER/REPO --body REPOSITORY_ID
 ```
 
-Review the targeted plan before applying; this bootstrap provisions the OIDC provider and role, not the workload. Set the resulting role ARN, evidence bucket, and `us-east-1` as repository variables `AWS_ROLE_ARN`, `EVIDENCE_BUCKET`, and `AWS_REGION`, and set the IDs used at bootstrap as `OIDC_OWNER_ID` and `OIDC_REPOSITORY_ID`. The workflow supplies `github.repository` itself as the owner/repository name. The role has **no AWS permission policy attached by this repository**: attach a separately reviewed least-privilege policy for the Terraform backend/state lock, required resource actions, and evidence uploads restricted to `capstone/<run-id>/<attempt>/`. Do not give the deployment role to pull-request workflows. The PR validation workflow uses offline Terraform validation and synthetic policy tests only; it has no `id-token: write` permission or AWS credentials. This avoids exposing state, AWS credentials, or a trusted signer to untrusted PR code.
+Review the targeted plan before applying; the roles depend on the already-created evidence bucket and KMS key. Set the role ARNs, vault bucket, Region, and OIDC IDs as the repository variables shown above. The deployment role has **no workload/backend AWS permission policy attached by this repository**: attach a separately reviewed least-privilege policy for the Terraform backend/state lock and required deployment actions. It is never given to PR jobs. The two writer roles are provisioned here with `s3:PutObject` limited to their respective prefixes and narrowly scoped KMS data-key permission. The PR collector alone receives OIDC permission, and only after the trusted `workflow_run` event enters the protected `pr-evidence` environment; PR-controlled code never runs in that job.
 
 The component at `oscal/components/acme-health-intake.json` cites four implemented requirements from the project-maintained HIPAA crosswalk catalog and traces them to GAP-01/02/03/04/05/07 and the corresponding policies. `oscal/profiles/cge-p-minimum.json` selects those controls. Status properties explicitly distinguish configured source from live-verified operation. The local crosswalk is not an official HIPAA OSCAL catalog, and the component is not a compliance attestation.
 
@@ -87,3 +83,12 @@ The component at `oscal/components/acme-health-intake.json` cites four implement
 ## Explicit residual risks
 
 This repository does not implement a HIPAA compliance program or prove that the configured resources have been deployed. Live account/Region settings, KMS key custody/recovery/rotation, object-version restoration, endpoint routing, CloudTrail delivery, and end-to-end writes still need verification. The 60-day GOVERNANCE mode permits a privileged root principal to bypass retention; COMPLIANCE mode would prevent early deletion but was not selected for this sandbox. Retention does not protect data if its KMS key is unavailable. The API route remains unauthenticated (`authorization_type = "NONE"`) and publicly reachable over HTTPS; TLS protects transport but does not provide caller identity or authorization. Gaps 06 and 08 remain open, including synchronous API Gateway failures that a Lambda asynchronous DLQ would not capture. Management-event CloudTrail does not capture each patient record/object access. Versioning alone is not a tested backup/restore strategy, and the CloudTrail log bucket has no lifecycle/retention policy in this change.
+
+# Capstone Assessment
+
+**Organization:** Acme Health  
+**Environment:** AWS  
+**Prepared by:** Taylor Newman  
+**Department:** GRC Engineering  
+
+---
