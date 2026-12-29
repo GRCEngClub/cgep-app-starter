@@ -1,46 +1,28 @@
-name: CGE-P plan, gate, apply, sign, and upload
+name: GRC plan, policy, apply, sign, and upload
 
 on:
-  workflow_dispatch:
-    inputs:
-      apply:
-        description: Apply the policy-approved saved plan and publish signed configuration evidence
-        required: true
-        type: boolean
-        default: false
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
-concurrency:
-  group: cgep-capstone-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  govern:
-    if: github.ref == 'refs/heads/main'
+  pull-request-check:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
-    env:
-      TF_IN_AUTOMATION: "true"
-      AWS_REGION: us-east-1
-      TF_VAR_github_repository: ${{ github.repository }}
-      TF_VAR_github_owner_id: ${{ vars.OIDC_OWNER_ID }}
-      TF_VAR_github_repository_id: ${{ vars.OIDC_REPOSITORY_ID }}
-      TF_PLAN: ${{ runner.temp }}/cgep.tfplan
-      TF_PLAN_JSON: ${{ runner.temp }}/cgep-plan.json
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout PR merge commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Read pinned Terraform version
-        id: terraform-version
-        run: echo "version=$(tr -d '\r\n' < .terraform-version)" >> "$GITHUB_OUTPUT"
-
-      - uses: hashicorp/setup-terraform@v3
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
-          terraform_version: ${{ steps.terraform-version.outputs.version }}
+          terraform_version: "1.17.3"
           terraform_wrapper: false
 
       - name: Install Conftest
@@ -54,62 +36,191 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/conftest-bin"
           echo "$RUNNER_TEMP/conftest-bin" >> "$GITHUB_PATH"
 
-      - name: Configure AWS credentials with GitHub OIDC
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
-
-      - name: Initialize Terraform
-        working-directory: terraform
-        run: terraform init -input=false -lockfile=readonly
-
-      - name: Validate Terraform
+      - name: Plan (offline validation only)
         working-directory: terraform
         run: |
           terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
           terraform validate
 
-      - name: Create saved plan
-        working-directory: terraform
-        run: terraform plan -input=false -out="$TF_PLAN"
+      - name: Policy check (offline fixtures)
+        run: make policy-test
 
-      - name: Run policy gate against saved plan
-        working-directory: .
+  trusted-main:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      EVIDENCE_BUCKET: ${{ vars.EVIDENCE_BUCKET }}
+      TF_VAR_github_repository: ${{ github.repository }}
+      TF_VAR_github_owner_id: ${{ vars.OIDC_OWNER_ID }}
+      TF_VAR_github_repository_id: ${{ vars.OIDC_REPOSITORY_ID }}
+      TF_PLAN: ${{ runner.temp }}/cgep.tfplan
+      TF_PLAN_JSON: ${{ runner.temp }}/cgep-plan.json
+      RUN_EVIDENCE: ${{ runner.temp }}/cgep-evidence
+    steps:
+      - name: Checkout pushed main commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Prepare private evidence directory
         run: |
           umask 077
-          terraform -chdir=terraform show -json "$TF_PLAN" > "$TF_PLAN_JSON"
-          bash scripts/policy-gate.sh "$TF_PLAN_JSON"
+          mkdir -p "$RUN_EVIDENCE"
 
-      - name: Apply the exact checked plan
-        if: ${{ inputs.apply }}
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Install Conftest
+        run: |
+          archive="$RUNNER_TEMP/conftest.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz \
+            --output "$archive"
+          echo 'c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  '"$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/conftest-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/conftest-bin"
+          echo "$RUNNER_TEMP/conftest-bin" >> "$GITHUB_PATH"
+
+      - name: Install Cosign
+        if: always()
+        uses: sigstore/cosign-installer@3454372f43399081ed03b604cb2d021dabca52bb # v3.8.2
+        with:
+          cosign-release: v3.0.2
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@b47578312673ae6fa5b5096b330d9fbac3d116df # v4.2.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: "1. Plan"
+        id: plan
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${EVIDENCE_BUCKET:?EVIDENCE_BUCKET repository variable is required}"
+          terraform -chdir=terraform init -input=false -lockfile=readonly
+          terraform -chdir=terraform fmt -check -recursive
+          terraform -chdir=terraform validate
+          terraform -chdir=terraform plan -input=false -out="$TF_PLAN"
+          terraform -chdir=terraform show -json "$TF_PLAN" > "$TF_PLAN_JSON"
+          jq '
+            (.resource_changes // []) as $changes |
+            {
+              resource_change_count: ($changes | length),
+              create_count: ([$changes[] | select((.change.actions | index("create")) and ((.change.actions | index("delete")) | not))] | length),
+              update_count: ([$changes[] | select(.change.actions == ["update"])] | length),
+              delete_count: ([$changes[] | select(.change.actions == ["delete"])] | length),
+              replacement_count: ([$changes[] | select((.change.actions | index("create")) and (.change.actions | index("delete")))] | length)
+            }
+          ' "$TF_PLAN_JSON" > "$RUN_EVIDENCE/plan-summary.json"
+
+      - name: "2. Policy check"
+        id: policy
+        if: always()
+        run: |
+          set -euo pipefail
+          gate_passed=false
+          if [[ -s "$TF_PLAN_JSON" && -f scripts/policy-gate-report.sh ]]; then
+            if bash scripts/policy-gate-report.sh "$TF_PLAN_JSON" "$RUN_EVIDENCE" \
+              && jq -e '.status == "passed" and .check_count > 0 and .denied_count == 0' \
+                "$RUN_EVIDENCE/policy-results.json" >/dev/null; then
+              gate_passed=true
+            fi
+          else
+            mkdir -p "$RUN_EVIDENCE"
+            printf '{"status":"failed","tool_error":true,"check_count":0,"denials":[]}\n' \
+              > "$RUN_EVIDENCE/policy-results.json"
+            echo "Plan JSON or policy gate is missing; refusing to apply" >&2
+          fi
+          echo "gate_passed=$gate_passed" >> "$GITHUB_OUTPUT"
+          if [[ "$gate_passed" != true ]]; then
+            exit 1
+          fi
+
+      - name: "3. Apply"
+        id: apply
+        if: success() && steps.policy.outputs.gate_passed == 'true'
         working-directory: terraform
         run: terraform apply -input=false "$TF_PLAN"
 
-      - name: Capture configuration evidence
-        if: ${{ inputs.apply }}
-        run: bash scripts/capture-evidence.sh "$RUNNER_TEMP/cgep-evidence"
-
-      - name: Install Cosign
-        if: ${{ inputs.apply }}
-        uses: sigstore/cosign-installer@v3
-
-      - name: Sign and verify evidence manifest
-        if: ${{ inputs.apply }}
+      - name: Verify API after apply
+        id: api_verify
+        if: success() && steps.policy.outputs.gate_passed == 'true'
         env:
-          COSIGN_IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/grc-gate.yml@${{ github.ref }}
-          COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
-        run: |
-          cosign sign-blob --yes \
-            --bundle "$RUNNER_TEMP/cgep-evidence/SHA256SUMS.bundle.json" \
-            "$RUNNER_TEMP/cgep-evidence/SHA256SUMS"
-          bash scripts/verify-evidence.sh "$RUNNER_TEMP/cgep-evidence" "$COSIGN_IDENTITY"
+          TERRAFORM: terraform
+        run: bash test/intake.sh
 
-      - name: Upload signed evidence to Object-Locked vault
-        if: ${{ inputs.apply }}
-        working-directory: terraform
+      - name: Capture sanitized configuration evidence
+        id: capture
+        if: success() && steps.policy.outputs.gate_passed == 'true'
+        env:
+          TERRAFORM: terraform
+        run: bash scripts/capture-evidence.sh "$RUN_EVIDENCE/configuration"
+
+      - name: "4. Sign"
+        id: sign
+        if: always()
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome || 'skipped' }}
+          POLICY_OUTCOME: ${{ steps.policy.outcome || 'skipped' }}
+          APPLY_OUTCOME: ${{ steps.apply.outcome || 'skipped' }}
+          API_VERIFY_OUTCOME: ${{ steps.api_verify.outcome || 'skipped' }}
+          CAPTURE_OUTCOME: ${{ steps.capture.outcome || 'skipped' }}
+          POLICY_GATE_PASSED: ${{ steps.policy.outputs.gate_passed || 'false' }}
+          COSIGN_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/grc-gate.yml@refs/heads/main
+          COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: bash scripts/sign-run-evidence.sh "$RUN_EVIDENCE" "$RUN_EVIDENCE/evidence.tar.gz"
+
+      - name: "5. Upload"
+        id: upload
+        if: always()
+        env:
+          SIGN_OUTCOME: ${{ steps.sign.outcome || 'skipped' }}
         run: |
-          bucket=$(terraform output -raw evidence_bucket)
           prefix="capstone/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
-          aws s3 cp --recursive "$RUNNER_TEMP/cgep-evidence/" "s3://${bucket}/${prefix}/" --region "$AWS_REGION"
-          echo "Uploaded signed, configuration-only evidence to s3://${bucket}/${prefix}/"
+          bash scripts/upload-run-evidence.sh "$RUN_EVIDENCE" "$EVIDENCE_BUCKET" "$prefix"
+
+      - name: Final decision
+        if: always()
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome || 'skipped' }}
+          POLICY_OUTCOME: ${{ steps.policy.outcome || 'skipped' }}
+          POLICY_GATE_PASSED: ${{ steps.policy.outputs.gate_passed || 'false' }}
+          APPLY_OUTCOME: ${{ steps.apply.outcome || 'skipped' }}
+          API_VERIFY_OUTCOME: ${{ steps.api_verify.outcome || 'skipped' }}
+          CAPTURE_OUTCOME: ${{ steps.capture.outcome || 'skipped' }}
+          SIGN_OUTCOME: ${{ steps.sign.outcome || 'skipped' }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+          failed=0
+          check_outcome() {
+            local stage="$1"
+            local outcome="$2"
+            if [[ "$outcome" != "success" ]]; then
+              echo "$stage outcome was $outcome" >&2
+              return 1
+            fi
+          }
+          check_outcome Plan "$PLAN_OUTCOME" || failed=1
+          check_outcome "Policy check" "$POLICY_OUTCOME" || failed=1
+          check_outcome Apply "$APPLY_OUTCOME" || failed=1
+          check_outcome "API verification" "$API_VERIFY_OUTCOME" || failed=1
+          check_outcome "Evidence capture" "$CAPTURE_OUTCOME" || failed=1
+          check_outcome Sign "$SIGN_OUTCOME" || failed=1
+          check_outcome Upload "$UPLOAD_OUTCOME" || failed=1
+          if [[ "$POLICY_GATE_PASSED" != "true" ]]; then
+            echo "Policy gate did not pass" >&2
+            failed=1
+          fi
+          exit "$failed"
