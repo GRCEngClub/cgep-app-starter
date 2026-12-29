@@ -39,3 +39,13 @@ output "vpc_id" {
 output "private_subnet_ids" {
   value = aws_subnet.private[*].id
 }
+
+output "aws_region" {
+  value       = var.aws_region
+  description = "AWS region containing the governed workload."
+}
+
+output "github_actions_role_arn" {
+  value       = aws_iam_role.github_actions.arn
+  description = "OIDC-trusted GitHub Actions role; attach a reviewed deployment permission policy before use."
+}

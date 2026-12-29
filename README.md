@@ -56,25 +56,17 @@ A starter mapping is in [FRAMEWORKS.md](FRAMEWORKS.md). It is not the only valid
 ## Cost
 
 Roughly $0 if destroyed within an hour. Lambda + API Gateway + DynamoDB + S3 are all pay-per-use, and an empty deployment generates no traffic. CloudTrail (which you add) costs cents.
+# CGE-P Capstone — Acme Health Intake API
 
-## Layout
+This fork preserves the patient-intake workload and adds a HIPAA-mapped Terraform baseline, six Rego guardrails, GitHub OIDC trust, signed evidence capture, and OSCAL artifacts. Infrastructure is **configured in source, not claimed deployed**; consult [WRITEUP.md](WRITEUP.md) for gap status, residual risks, and live-evidence steps.
 
-```
-cgep-app-starter/
-├── README.md            # this file
-├── WORKLOAD.md          # what the API does
-├── GAPS.md              # the named flaws your policies must catch
-├── FRAMEWORKS.md        # HIPAA / SOC 2 / CMMC mapping primer
-├── Makefile             # make deploy | test | destroy
-├── terraform/
-│   ├── main.tf
-│   ├── variables.tf
+## Grader verification
+
+1. Run `terraform fmt -check -recursive` and `terraform validate` from `terraform/` after initialization.
+2. Run `make policy-test` to execute Rego tests and compliant/non-compliant synthetic plan checks.
+3. Review the OSCAL traceability chain: [HIPAA catalog](oscal/catalogs/hipaa-security-rule.json), [minimum profile](oscal/profiles/cge-p-minimum.json), and [component definition](oscal/components/acme-health-intake.json).
+4. Review [the CGE-P workflow](.github/workflows/grc-gate.yml). It is manual; `apply` defaults to false. Before enabling apply, configure the protected `capstone-deploy` environment with required reviewers and allowed deployment branches, repository variables `AWS_ROLE_ARN` and `AWS_REGION`, the matching Terraform variables `github_repository` / `github_environment`, and a separately reviewed least-privilege permission policy for the IAM role.
+5. After an approved deployment, capture and verify configuration-only evidence with `scripts/capture-evidence.sh` and `scripts/verify-evidence.sh`. Do not upload Terraform state, plan files, or patient data.
+
+The repository's Terraform backend is configured in [terraform/backend.tf](terraform/backend.tf). Confirm its account, Region, key, and workspace before any apply. The local HIPAA OSCAL catalog is a project crosswalk, not an official OSCAL publication or a compliance certification.
 │   ├── outputs.tf
-│   └── lambda/handler.py
-└── test/
-    └── intake.sh
-```
-
-## License
-
-MIT. Fork freely. Submissions remain learners' own work.

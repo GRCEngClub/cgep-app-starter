@@ -1,0 +1,113 @@
+name: CGE-P plan, gate, apply, sign, and upload
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply the policy-approved saved plan and publish signed configuration evidence
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cgep-capstone-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  govern:
+    runs-on: ubuntu-latest
+    environment: capstone-deploy
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+      AWS_REGION: us-east-1
+      TF_PLAN: ${{ runner.temp }}/cgep.tfplan
+      TF_PLAN_JSON: ${{ runner.temp }}/cgep-plan.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read pinned Terraform version
+        id: terraform-version
+        run: echo "version=$(tr -d '\r\n' < .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ steps.terraform-version.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Install Conftest
+        run: |
+          archive="$RUNNER_TEMP/conftest.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz \
+            --output "$archive"
+          echo 'c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  '"$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/conftest-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/conftest-bin"
+          echo "$RUNNER_TEMP/conftest-bin" >> "$GITHUB_PATH"
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Initialize Terraform
+        working-directory: terraform
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Validate Terraform
+        working-directory: terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform validate
+
+      - name: Create saved plan
+        working-directory: terraform
+        run: terraform plan -input=false -out="$TF_PLAN"
+
+      - name: Check plan and run synthetic regressions
+        working-directory: .
+        run: |
+          terraform -chdir=terraform show -json "$TF_PLAN" > "$TF_PLAN_JSON"
+          conftest verify --policy policies
+          conftest test --policy policies "$TF_PLAN_JSON"
+          bash scripts/policy-gate.sh
+
+      - name: Apply the exact checked plan
+        if: ${{ inputs.apply }}
+        working-directory: terraform
+        run: terraform apply -input=false "$TF_PLAN"
+
+      - name: Capture configuration evidence
+        if: ${{ inputs.apply }}
+        run: bash scripts/capture-evidence.sh "$RUNNER_TEMP/cgep-evidence"
+
+      - name: Install Cosign
+        if: ${{ inputs.apply }}
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign and verify evidence manifest
+        if: ${{ inputs.apply }}
+        env:
+          COSIGN_IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/grc-gate.yml@${{ github.ref }}
+          COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          cosign sign-blob --yes \
+            --bundle "$RUNNER_TEMP/cgep-evidence/SHA256SUMS.bundle.json" \
+            "$RUNNER_TEMP/cgep-evidence/SHA256SUMS"
+          bash scripts/verify-evidence.sh "$RUNNER_TEMP/cgep-evidence" "$COSIGN_IDENTITY"
+
+      - name: Upload signed evidence to Object-Locked vault
+        if: ${{ inputs.apply }}
+        working-directory: terraform
+        run: |
+          bucket=$(terraform output -raw evidence_bucket)
+          prefix="capstone/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
+          aws s3 cp --recursive "$RUNNER_TEMP/cgep-evidence/" "s3://${bucket}/${prefix}/" --region "$AWS_REGION"
+          echo "Uploaded signed, configuration-only evidence to s3://${bucket}/${prefix}/"

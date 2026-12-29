@@ -36,7 +36,7 @@ test: ## Smoke test the deployed API
 	@$(CREDS) && TERRAFORM="$(TERRAFORM)" bash test/intake.sh
 
 policy-test: ## Test Rego guardrails against safe synthetic plans
-	bash test/policy-tests.sh
+	bash scripts/policy-gate.sh
 
 audit-test: ## Verify Object Lock defaults and CloudTrail delivery after apply
 	@$(CREDS) && TERRAFORM="$(TERRAFORM)" bash test/audit-evidence.sh
