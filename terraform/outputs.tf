@@ -13,6 +13,21 @@ output "uploads_bucket" {
   description = "S3 bucket where intake attachments land."
 }
 
+output "phi_kms_key_arn" {
+  value       = aws_kms_key.phi.arn
+  description = "Customer-managed KMS key for PHI encryption."
+}
+
+output "evidence_bucket" {
+  value       = aws_s3_bucket.evidence.id
+  description = "Object-Locked bucket for retained capstone evidence."
+}
+
+output "trail_name" {
+  value       = aws_cloudtrail.audit.name
+  description = "Multi-region management-event CloudTrail trail."
+}
+
 output "lambda_function_name" {
   value = aws_lambda_function.intake.function_name
 }

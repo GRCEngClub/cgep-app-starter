@@ -6,7 +6,9 @@ on:
       - '.github/workflows/terraform-validation.yml'
       - '.terraform-version'
       - 'Makefile'
+      - 'policies/**'
       - 'terraform/**'
+      - 'test/**'
   push:
     branches:
       - main
@@ -14,7 +16,9 @@ on:
       - '.github/workflows/terraform-validation.yml'
       - '.terraform-version'
       - 'Makefile'
+      - 'policies/**'
       - 'terraform/**'
+      - 'test/**'
 
 permissions:
   contents: read
@@ -45,3 +49,17 @@ jobs:
       - name: Validate configuration
         run: terraform validate
         working-directory: terraform
+
+      - name: Install Conftest
+        run: |
+          archive="$RUNNER_TEMP/conftest.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz \
+            --output "$archive"
+          echo 'c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  '"$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/conftest-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/conftest-bin"
+          echo "$RUNNER_TEMP/conftest-bin" >> "$GITHUB_PATH"
+
+      - name: Test Rego safeguards
+        run: make policy-test

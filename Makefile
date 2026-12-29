@@ -1,4 +1,4 @@
-.PHONY: deploy plan test destroy fmt creds
+.PHONY: deploy plan test audit-test policy-test destroy fmt creds
 
 # Set AWS_PROFILE in your shell before running, or pass on the command line:
 #   make deploy AWS_PROFILE=my-sandbox
@@ -33,12 +33,13 @@ plan: ## Show what deploy would do
 	@$(CREDS) && cd terraform && $(TERRAFORM) init -input=false && $(TERRAFORM) plan
 
 test: ## Smoke test the deployed API
-	@$(CREDS) && cd terraform && API_URL=$$($(TERRAFORM) output -raw api_url) && \
-		echo "POST $$API_URL" && \
-		curl -sS -X POST "$$API_URL" \
-			-H 'content-type: application/json' \
-			-d '{"patient_id":"P-0001","fields":{"reason":"smoke-test"}}' \
-		| python3 -m json.tool
+	@$(CREDS) && TERRAFORM="$(TERRAFORM)" bash test/intake.sh
+
+policy-test: ## Test Rego guardrails against safe synthetic plans
+	bash test/policy-tests.sh
+
+audit-test: ## Verify Object Lock defaults and CloudTrail delivery after apply
+	@$(CREDS) && TERRAFORM="$(TERRAFORM)" bash test/audit-evidence.sh
 
 destroy: ## Tear it all down
 	@$(CREDS) && cd terraform && $(TERRAFORM) destroy -auto-approve
