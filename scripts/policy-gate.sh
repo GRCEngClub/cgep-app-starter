@@ -4,15 +4,29 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 FIXTURE="$ROOT_DIR/test/fixtures/compliant-plan.json"
 POLICY_DIR="$ROOT_DIR/policies"
+PLAN_JSON="${1:-}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+if [[ $# -gt 1 ]]; then
+  echo "Usage: $0 [terraform-plan.json]" >&2
+  exit 2
+fi
 
 command -v conftest >/dev/null || { echo "conftest is required" >&2; exit 2; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 
+if [[ -n "$PLAN_JSON" && ! -f "$PLAN_JSON" ]]; then
+  echo "Terraform plan JSON not found: $PLAN_JSON" >&2
+  exit 2
+fi
+
 # Run Rego unit tests when supported by the installed Conftest version.
 conftest verify --policy "$POLICY_DIR"
 conftest test --all-namespaces --policy "$POLICY_DIR" "$FIXTURE"
+if [[ -n "$PLAN_JSON" ]]; then
+  conftest test --all-namespaces --policy "$POLICY_DIR" "$PLAN_JSON"
+fi
 
 expect_policy_rejects() {
   local policy="$1"

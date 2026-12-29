@@ -1,5 +1,11 @@
-# GitHub Actions can assume this role only through the configured protected environment.
+# GitHub Actions can assume this role only from the exact protected main branch.
 # Attach a separately reviewed, least-privilege permission policy before enabling deployment.
+locals {
+  github_owner           = split("/", var.github_repository)[0]
+  github_repository_name = split("/", var.github_repository)[1]
+  github_main_subject    = "repo:${local.github_owner}@${var.github_owner_id}/${local.github_repository_name}@${var.github_repository_id}:ref:refs/heads/main"
+}
+
 resource "aws_iam_openid_connect_provider" "github" {
   url             = "https://token.actions.githubusercontent.com"
   client_id_list  = ["sts.amazonaws.com"]
@@ -20,7 +26,7 @@ resource "aws_iam_role" "github_actions" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:environment:${var.github_environment}"
+          "token.actions.githubusercontent.com:sub" = local.github_main_subject
         }
       }
     }]

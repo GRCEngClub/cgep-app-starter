@@ -63,10 +63,21 @@ This fork preserves the patient-intake workload and adds a HIPAA-mapped Terrafor
 ## Grader verification
 
 1. Run `terraform fmt -check -recursive` and `terraform validate` from `terraform/` after initialization.
-2. Run `make policy-test` to execute Rego tests and compliant/non-compliant synthetic plan checks.
+2. Run `make policy-test` to execute Rego tests and synthetic regressions. To check a Terraform saved plan, export it to JSON and run `make policy-test PLAN_JSON=terraform/plan.json`.
 3. Review the OSCAL traceability chain: [HIPAA catalog](oscal/catalogs/hipaa-security-rule.json), [minimum profile](oscal/profiles/cge-p-minimum.json), and [component definition](oscal/components/acme-health-intake.json).
-4. Review [the CGE-P workflow](.github/workflows/grc-gate.yml). It is manual; `apply` defaults to false. Before enabling apply, configure the protected `capstone-deploy` environment with required reviewers and allowed deployment branches, repository variables `AWS_ROLE_ARN` and `AWS_REGION`, the matching Terraform variables `github_repository` / `github_environment`, and a separately reviewed least-privilege permission policy for the IAM role.
+4. Review [the CGE-P workflow](.github/workflows/grc-gate.yml). It is manual, runs only from `main`, and `apply` defaults to false. Bootstrap its exact GitHub OIDC trust from a trusted AWS session as described in [WRITEUP.md](WRITEUP.md), set repository variables `AWS_ROLE_ARN`, `AWS_REGION`, `OIDC_OWNER_ID`, and `OIDC_REPOSITORY_ID`, and attach a separately reviewed least-privilege permission policy to the role. Pull-request validation remains offline and receives no AWS credentials or OIDC token.
 5. After an approved deployment, capture and verify configuration-only evidence with `scripts/capture-evidence.sh` and `scripts/verify-evidence.sh`. Do not upload Terraform state, plan files, or patient data.
+
+To validate and then apply one local saved plan (after Terraform is initialized and AWS credentials are configured):
+
+```bash
+umask 077
+terraform -chdir=terraform plan -input=false -out=tfplan
+terraform -chdir=terraform show -json tfplan > terraform/plan.json
+make policy-test PLAN_JSON=terraform/plan.json
+# After reviewing the plan and a passing gate:
+terraform -chdir=terraform apply -input=false tfplan
+```
 
 The repository's Terraform backend is configured in [terraform/backend.tf](terraform/backend.tf). Confirm its account, Region, key, and workspace before any apply. The local HIPAA OSCAL catalog is a project crosswalk, not an official OSCAL publication or a compliance certification.
 │   ├── outputs.tf

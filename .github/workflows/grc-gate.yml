@@ -18,14 +18,17 @@ concurrency:
 
 jobs:
   govern:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: capstone-deploy
     permissions:
       contents: read
       id-token: write
     env:
       TF_IN_AUTOMATION: "true"
       AWS_REGION: us-east-1
+      TF_VAR_github_repository: ${{ github.repository }}
+      TF_VAR_github_owner_id: ${{ vars.OIDC_OWNER_ID }}
+      TF_VAR_github_repository_id: ${{ vars.OIDC_REPOSITORY_ID }}
       TF_PLAN: ${{ runner.temp }}/cgep.tfplan
       TF_PLAN_JSON: ${{ runner.temp }}/cgep-plan.json
     steps:
@@ -74,10 +77,9 @@ jobs:
       - name: Check plan and run synthetic regressions
         working-directory: .
         run: |
+          umask 077
           terraform -chdir=terraform show -json "$TF_PLAN" > "$TF_PLAN_JSON"
-          conftest verify --policy policies
-          conftest test --policy policies "$TF_PLAN_JSON"
-          bash scripts/policy-gate.sh
+          bash scripts/policy-gate.sh "$TF_PLAN_JSON"
 
       - name: Apply the exact checked plan
         if: ${{ inputs.apply }}

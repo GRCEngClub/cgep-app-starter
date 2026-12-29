@@ -4,9 +4,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/terraform-validation.yml'
+      - '.github/workflows/grc-gate.yml'
       - '.terraform-version'
       - 'Makefile'
       - 'policies/**'
+      - 'scripts/**'
       - 'terraform/**'
       - 'test/**'
   push:
@@ -14,9 +16,11 @@ on:
       - main
     paths:
       - '.github/workflows/terraform-validation.yml'
+      - '.github/workflows/grc-gate.yml'
       - '.terraform-version'
       - 'Makefile'
       - 'policies/**'
+      - 'scripts/**'
       - 'terraform/**'
       - 'test/**'
 

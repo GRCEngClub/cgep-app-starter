@@ -25,6 +25,7 @@ endif
 # If your profile is AWS SSO-based, the Terraform provider can't always
 # read the profile directly. Export credentials into env vars first.
 CREDS = eval "$$(aws configure export-credentials --profile $(AWS_PROFILE) --format env)"
+PLAN_JSON ?=
 
 deploy: ## Deploy the starter (terraform init + apply)
 	@$(CREDS) && cd terraform && $(TERRAFORM) init -input=false && $(TERRAFORM) apply -auto-approve
@@ -36,7 +37,7 @@ test: ## Smoke test the deployed API
 	@$(CREDS) && TERRAFORM="$(TERRAFORM)" bash test/intake.sh
 
 policy-test: ## Test Rego guardrails against safe synthetic plans
-	bash scripts/policy-gate.sh
+	bash scripts/policy-gate.sh "$(PLAN_JSON)"
 
 audit-test: ## Verify Object Lock defaults and CloudTrail delivery after apply
 	@$(CREDS) && TERRAFORM="$(TERRAFORM)" bash test/audit-evidence.sh

@@ -34,15 +34,31 @@ These are separate from the workload stores and use a separate rotating evidence
 
 ## CI identity, signed evidence, and OSCAL traceability
 
-The manual `grc-gate.yml` workflow initializes Terraform, creates one saved plan, evaluates that exact plan with Conftest, and runs compliant plus regression policy checks. Apply is an explicit `workflow_dispatch` input and defaults to false. When enabled, the workflow applies only the saved checked plan, captures configuration-only AWS evidence, signs its SHA-256 manifest with keyless Cosign, verifies the signature, and uploads the evidence directory to the Object-Locked vault. It deliberately does not upload the plan, state, or patient data. The capture script records configuration and delivery metadata only; it is not proof of data-access auditing or a restore exercise.
+The manual `grc-gate.yml` workflow runs only on `main`, initializes Terraform, creates one saved plan, exports that exact plan to private runner-temporary JSON, and runs the full Rego suite and Conftest policy set against it. It also runs the compliant fixture and synthetic regressions. Apply is an explicit `workflow_dispatch` input and defaults to false. When enabled, the workflow applies only the saved checked plan, captures configuration-only AWS evidence, signs its SHA-256 manifest with keyless Cosign, verifies the signature, and uploads the evidence directory to the Object-Locked vault. It deliberately does not upload the plan, state, or patient data. The capture script records configuration and delivery metadata only; it is not proof of data-access auditing or a restore exercise.
 
-`terraform/oidc-trust.tf` limits federation to the configured GitHub repository and protected environment and outputs the role ARN. Because GitHub's OIDC subject uses the environment rather than the branch when a job targets an environment, configure allowed deployment branches and required reviewers in GitHub's `capstone-deploy` environment. The role has **no deployment permissions attached by this repository**: an operator must configure GitHub's `AWS_ROLE_ARN` and attach a separately reviewed least-privilege policy for Terraform state, resource changes, and vault upload before the workflow can deploy. This prevents a trust relationship from implicitly granting broad AWS administration. Update the Terraform repository/environment variables after forking.
+`terraform/oidc-trust.tf` limits federation to the exact default GitHub OIDC subject for the configured owner/repository IDs on `refs/heads/main`, with audience `sts.amazonaws.com`. It does not use a GitHub environment, so the subject is `repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main`. The workflow has a matching main-branch job guard, and `main` must be protected against unreviewed changes. To bootstrap before the first workflow run, use a trusted sandbox AWS session:
+
+```bash
+gh api repos/OWNER/REPO --jq '"owner_id=\(.owner.id) repository_id=\(.id)"'
+terraform -chdir=terraform init -input=false
+terraform -chdir=terraform plan -input=false \
+  -target=aws_iam_role.github_actions \
+  -var='github_repository=OWNER/REPO' \
+  -var='github_owner_id=OWNER_ID' \
+  -var='github_repository_id=REPOSITORY_ID' \
+  -out=oidc-bootstrap.tfplan
+terraform -chdir=terraform show oidc-bootstrap.tfplan
+terraform -chdir=terraform apply -input=false oidc-bootstrap.tfplan
+terraform -chdir=terraform output -raw github_actions_role_arn
+```
+
+Review the targeted plan before applying; this bootstrap provisions the OIDC provider and role, not the workload. Set the resulting role ARN and `us-east-1` as repository variables `AWS_ROLE_ARN` and `AWS_REGION`, and set the IDs used at bootstrap as `OIDC_OWNER_ID` and `OIDC_REPOSITORY_ID`. The workflow supplies `github.repository` itself as the owner/repository name. The role has **no AWS permission policy attached by this repository**: attach a separately reviewed least-privilege policy for the Terraform backend/state lock, required resource actions, and evidence uploads restricted to `capstone/<run-id>/<attempt>/`. Do not give the deployment role to pull-request workflows. The PR validation workflow uses offline Terraform validation and synthetic policy tests only; it has no `id-token: write` permission or AWS credentials. This avoids exposing state, AWS credentials, or a trusted signer to untrusted PR code.
 
 The component at `oscal/components/acme-health-intake.json` cites four implemented requirements from the project-maintained HIPAA crosswalk catalog and traces them to GAP-01/02/03/04/05/07 and the corresponding policies. `oscal/profiles/cge-p-minimum.json` selects those controls. Status properties explicitly distinguish configured source from live-verified operation. The local crosswalk is not an official HIPAA OSCAL catalog, and the component is not a compliance attestation.
 
 ## Verification and evidence handling
 
-- Run `make policy-test` for the six Rego controls. It executes Rego unit tests, evaluates a checked-in synthetic plan fixture, and verifies each policy rejects a representative regression. These tests are not a substitute for checking an actual Terraform plan.
+- Run `make policy-test` for the six Rego controls. It executes Rego unit tests, evaluates a checked-in synthetic plan fixture, and verifies each policy rejects a representative regression. To evaluate an actual saved plan, create it once, export that same binary plan to JSON, and pass the JSON to `make policy-test PLAN_JSON=terraform/plan.json`; apply the binary plan only after the gate passes. These tests are not a substitute for reviewing the plan.
 - After applying the reviewed KMS permission fix, rerun `make test` to verify both a DynamoDB-only request and a request that writes an attachment at `uploads/<submission-id>.bin` with SSE-KMS using the expected CMK and a non-empty S3 version ID. The most recent live run failed before the first DynamoDB write because `kms:Decrypt` was denied; the source fix is pending apply. Run `make audit-test` after CloudTrail has had time to deliver its first log object.
 - Before any apply, confirm the expected AWS account, `us-east-1` Region, S3 backend bucket/key, and Terraform workspace. Review the human-readable plan for the existing application resources and expected in-place changes/additions; stop if it proposes a second stack or unexpected destruction/replacement.
 - Plans can contain plaintext sensitive values. Do not commit, upload, or publish binary/JSON plans or raw Terraform state. `plan.json`, `*.tfplan`, and state artifacts are ignored; keep plan inspection local and redact any evidence before sharing.
