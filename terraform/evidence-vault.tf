@@ -81,7 +81,7 @@ resource "aws_s3_bucket_policy" "evidence" {
         Resource = "${aws_s3_bucket.evidence.arn}/*"
         Condition = {
           ArnNotEquals = {
-            "aws:PrincipalArn" = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+            "aws:PrincipalArn" = "arn:aws:iam::${local.account_id}:root"
           }
         }
       }

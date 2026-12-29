@@ -1,6 +1,6 @@
 locals {
   evidence_trail_name = "${local.name_prefix}-audit-${local.suffix}"
-  evidence_trail_arn  = "arn:aws:cloudtrail:${var.aws_region}:${data.aws_caller_identity.current.account_id}:trail/${local.evidence_trail_name}"
+  evidence_trail_arn  = "arn:aws:cloudtrail:${var.aws_region}:${local.account_id}:trail/${local.evidence_trail_name}"
 }
 
 resource "aws_s3_bucket" "cloudtrail" {
@@ -62,7 +62,7 @@ resource "aws_s3_bucket_policy" "cloudtrail" {
         Effect    = "Allow"
         Principal = { Service = "cloudtrail.amazonaws.com" }
         Action    = "s3:PutObject"
-        Resource  = "${aws_s3_bucket.cloudtrail.arn}/AWSLogs/${data.aws_caller_identity.current.account_id}/*"
+        Resource  = "${aws_s3_bucket.cloudtrail.arn}/AWSLogs/${local.account_id}/*"
         Condition = {
           StringEquals = {
             "s3:x-amz-acl"  = "bucket-owner-full-control"

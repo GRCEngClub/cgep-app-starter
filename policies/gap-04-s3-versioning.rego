@@ -24,6 +24,20 @@ protected if {
 	object.get(configurations[0], "status", null) == "Enabled"
 }
 
+protected if {
+	resources := object.get(object.get(object.get(input, "planned_values", {}), "root_module", {}), "resources", [])
+	some versioning in resources
+	versioning.address == "aws_s3_bucket_versioning.uploads"
+	configurations := object.get(versioning.values, "versioning_configuration", [])
+	count(configurations) > 0
+	object.get(configurations[0], "status", null) == "Enabled"
+	configuration := object.get(object.get(object.get(input, "configuration", {}), "root_module", {}), "resources", [])
+	some configured_versioning in configuration
+	configured_versioning.address == "aws_s3_bucket_versioning.uploads"
+	references := object.get(object.get(configured_versioning.expressions, "bucket", {}), "references", [])
+	"aws_s3_bucket.uploads.id" in references
+}
+
 deny contains msg if {
 	not protected
 	msg := "GAP-04 | 164.308(a)(7) | Enable versioning on uploads."

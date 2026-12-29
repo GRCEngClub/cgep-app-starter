@@ -49,3 +49,13 @@ output "github_actions_role_arn" {
   value       = aws_iam_role.github_actions.arn
   description = "OIDC-trusted GitHub Actions role; attach a reviewed deployment permission policy before use."
 }
+
+output "github_evidence_main_role_arn" {
+  value       = aws_iam_role.github_evidence_main.arn
+  description = "OIDC role restricted to writing evidence under the main/ S3 prefix."
+}
+
+output "github_evidence_pr_role_arn" {
+  value       = aws_iam_role.github_evidence_pr.arn
+  description = "OIDC role restricted to writing evidence under the pr/ S3 prefix from the pr-evidence environment."
+}

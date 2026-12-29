@@ -1,3 +1,16 @@
+<p align="center">
+  <img src="./assets/acme-health.png" alt="Acme Health" width="400">
+</p>
+
+# Capstone Assessment
+
+**Organization:** Acme Health  
+**Environment:** AWS  
+**Prepared by:** Taylor Newman  
+**Department:** GRC Engineering  
+
+---
+
 # HIPAA risk-reduction plan and results
 
 HIPAA is the primary framework for this patient-intake workload because it stores and transmits protected health information (PHI). The controls below are engineering safeguards mapped to selected HIPAA Security Rule provisions; a customer-managed key, object versioning, and private networking are not, by themselves, evidence of HIPAA compliance. This work does not establish that Acme Health is compliant: the full administrative, physical, and technical safeguard program, risk analysis, policies, workforce controls, business associate arrangements, and operating evidence are outside this repository.

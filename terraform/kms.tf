@@ -1,4 +1,6 @@
-data "aws_caller_identity" "current" {}
+data "aws_caller_identity" "current" {
+  count = var.offline_plan ? 0 : 1
+}
 
 resource "aws_kms_key" "phi" {
   description             = "Customer-managed encryption key for Acme Health intake PHI"
@@ -10,7 +12,7 @@ resource "aws_kms_key" "phi" {
       {
         Sid       = "EnableIAMPoliciesForAccount"
         Effect    = "Allow"
-        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
+        Principal = { AWS = "arn:aws:iam::${local.account_id}:root" }
         Action    = "kms:*"
         Resource  = "*"
       },
@@ -22,7 +24,7 @@ resource "aws_kms_key" "phi" {
         Resource  = "*"
         Condition = {
           StringEquals = {
-            "kms:CallerAccount" = data.aws_caller_identity.current.account_id
+            "kms:CallerAccount" = local.account_id
           }
           StringLike = {
             "kms:EncryptionContext:aws:dynamodb:tableName" = "${local.name_prefix}-submissions-${local.suffix}"
@@ -37,7 +39,7 @@ resource "aws_kms_key" "phi" {
         Resource  = "*"
         Condition = {
           StringEquals = {
-            "kms:CallerAccount" = data.aws_caller_identity.current.account_id
+            "kms:CallerAccount" = local.account_id
           }
           Bool = {
             "kms:GrantIsForAWSResource" = "true"
@@ -93,7 +95,7 @@ resource "aws_kms_key" "evidence" {
       {
         Sid       = "EnableIAMPoliciesForAccount"
         Effect    = "Allow"
-        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
+        Principal = { AWS = "arn:aws:iam::${local.account_id}:root" }
         Action    = "kms:*"
         Resource  = "*"
       },
@@ -107,7 +109,7 @@ resource "aws_kms_key" "evidence" {
           StringEquals = {
             "aws:SourceArn"                            = local.evidence_trail_arn
             "kms:EncryptionContext:aws:cloudtrail:arn" = local.evidence_trail_arn
-            "kms:CallerAccount"                        = data.aws_caller_identity.current.account_id
+            "kms:CallerAccount"                        = local.account_id
           }
         }
       }

@@ -16,10 +16,45 @@ test_gap04_accepts_enabled_versioning_for_uploads_bucket if {
   count(denials) == 0
 }
 
+test_gap04_accepts_enabled_versioning_without_planned_ids if {
+  plan := {
+  	"planned_values": {"root_module": {"resources": [
+  		{"address": "aws_s3_bucket_versioning.uploads", "values": {
+  			"versioning_configuration": [{"status": "Enabled"}]
+  		}}
+  	]}},
+  	"configuration": {"root_module": {"resources": [
+  		{"address": "aws_s3_bucket_versioning.uploads", "expressions": {
+  			"bucket": {"references": ["aws_s3_bucket.uploads.id"]}
+  		}}
+  	]}}
+  }
+  denials := deny with input as plan
+  count(denials) == 0
+}
+
 test_gap04_rejects_suspended_versioning if {
   plan := {"planned_values": {"root_module": {"resources": resources("uploads-id", "uploads-id", "Suspended")}}}
   denials := deny with input as plan
   count(denials) == 1
+}
+
+test_gap04_rejects_suspended_versioning_without_planned_ids if {
+  plan := {
+  	"planned_values": {"root_module": {"resources": [
+  		{"address": "aws_s3_bucket_versioning.uploads", "values": {
+  			"versioning_configuration": [{"status": "Suspended"}]
+  		}}
+  	]}},
+  	"configuration": {"root_module": {"resources": [
+  		{"address": "aws_s3_bucket_versioning.uploads", "expressions": {
+  			"bucket": {"references": ["aws_s3_bucket.uploads.id"]}
+  		}}
+  	]}}
+  }
+  denials := deny with input as plan
+  count(denials) == 1
+  contains(denials[0], "164.308(a)(7)")
 }
 
 test_gap04_rejects_versioning_for_unrelated_bucket if {

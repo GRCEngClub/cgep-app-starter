@@ -22,9 +22,23 @@ if ! command -v jq >/dev/null; then
   exit 2
 fi
 
-expected_controls=6
-expected_checks=7
-expected_namespaces='["cgep.gap01","cgep.gap02","cgep.gap03","cgep.gap04","cgep.gap05","cgep.gap07"]'
+mode="${POLICY_GATE_MODE:-full}"
+case "$mode" in
+  full)
+    expected_controls=6
+    expected_checks=7
+    expected_namespaces='["cgep.gap01","cgep.gap02","cgep.gap03","cgep.gap04","cgep.gap05","cgep.gap07"]'
+    ;;
+  offline_pr)
+    expected_controls=1
+    expected_checks=1
+    expected_namespaces='["cgep.gap04"]'
+    ;;
+  *)
+    echo "Unsupported POLICY_GATE_MODE: $mode" >&2
+    exit 2
+    ;;
+esac
 found_controls="$(find "$ROOT_DIR/policies" -maxdepth 1 -type f -name 'gap-*.rego' | wc -l | tr -d '[:space:]')"
 found_checks="$(awk '/^[[:space:]]*deny contains/ { count++ } END { print count + 0 }' "$ROOT_DIR"/policies/gap-*.rego)"
 gate_exit=2
@@ -36,13 +50,20 @@ if [[ "$found_controls" == "$expected_controls" &&
   -s "$PLAN_JSON" ]] &&
   command -v conftest >/dev/null &&
   [[ -f "$ROOT_DIR/scripts/policy-gate.sh" ]]; then
-  if bash "$ROOT_DIR/scripts/policy-gate.sh" "$PLAN_JSON" >"$TMP_DIR/policy-gate.log" 2>&1; then
+  if [[ "$mode" == "offline_pr" ]]; then
+    gate_command=(bash "$ROOT_DIR/scripts/policy-gate.sh")
+    policy_path="$ROOT_DIR/policies/gap-04-s3-versioning.rego"
+  else
+    gate_command=(bash "$ROOT_DIR/scripts/policy-gate.sh" "$PLAN_JSON")
+    policy_path="$ROOT_DIR/policies"
+  fi
+  if "${gate_command[@]}" >"$TMP_DIR/policy-gate.log" 2>&1; then
     gate_exit=0
   else
     gate_exit=$?
   fi
 
-  if conftest test --all-namespaces --output json --policy "$ROOT_DIR/policies" "$PLAN_JSON" \
+  if conftest test --all-namespaces --output json --policy "$policy_path" "$PLAN_JSON" \
     >"$TMP_DIR/conftest-results.json" 2>"$TMP_DIR/conftest-error.log"; then
     plan_exit=0
   else
@@ -87,6 +108,7 @@ if [[ "$results_valid" == true ]]; then
     status="passed"
   fi
   jq -n \
+    --arg validation_mode "$mode" \
     --arg status "$status" \
     --argjson gate_exit_code "$gate_exit" \
     --argjson plan_test_exit_code "$plan_exit" \
@@ -96,6 +118,7 @@ if [[ "$results_valid" == true ]]; then
     --argjson denied_count "$denied_count" \
     --slurpfile controls "$TMP_DIR/controls.json" \
     '{
+      validation_mode: $validation_mode,
       status: $status,
       policy_gate_exit_code: $gate_exit_code,
       plan_test_exit_code: $plan_test_exit_code,

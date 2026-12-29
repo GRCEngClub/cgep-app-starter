@@ -17,6 +17,10 @@ terraform {
 
 provider "aws" {
   region = var.aws_region
+  skip_credentials_validation = var.offline_plan
+  skip_metadata_api_check     = var.offline_plan
+  skip_region_validation      = var.offline_plan
+  skip_requesting_account_id  = var.offline_plan
 
   default_tags {
     tags = {
@@ -33,8 +37,10 @@ resource "random_id" "suffix" {
 }
 
 locals {
-  name_prefix = "acme-health-intake"
-  suffix      = random_id.suffix.hex
+  name_prefix        = "acme-health-intake"
+  suffix             = random_id.suffix.hex
+  account_id         = var.offline_plan ? var.offline_account_id : data.aws_caller_identity.current[0].account_id
+  availability_zones = var.offline_plan ? var.offline_availability_zones : data.aws_availability_zones.available[0].names
 }
 
 ######################################################################
@@ -43,6 +49,7 @@ locals {
 ######################################################################
 
 data "aws_availability_zones" "available" {
+  count = var.offline_plan ? 0 : 1
   state = "available"
 }
 
@@ -58,7 +65,7 @@ resource "aws_subnet" "public" {
   count                   = 2
   vpc_id                  = aws_vpc.main.id
   cidr_block              = "10.42.${count.index}.0/24"
-  availability_zone       = data.aws_availability_zones.available.names[count.index]
+  availability_zone       = local.availability_zones[count.index]
   map_public_ip_on_launch = true
 
   tags = { Name = "${local.name_prefix}-public-${count.index}" }
@@ -68,7 +75,7 @@ resource "aws_subnet" "private" {
   count             = 2
   vpc_id            = aws_vpc.main.id
   cidr_block        = "10.42.${count.index + 10}.0/24"
-  availability_zone = data.aws_availability_zones.available.names[count.index]
+  availability_zone = local.availability_zones[count.index]
 
   tags = { Name = "${local.name_prefix}-private-${count.index}" }
 }
