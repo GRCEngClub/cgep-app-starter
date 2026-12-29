@@ -1,12 +1,3 @@
-package main
-
-import rego.v1
-
-deny contains msg if {
-	not intake_lambda_is_private
-	msg := "GAP-05: intake Lambda must use both existing private subnets and private S3/DynamoDB gateway endpoints"
-}
-
 # METADATA
 # title: Require private Lambda networking with data-store endpoints
 # custom:
@@ -14,64 +5,68 @@ deny contains msg if {
 #   controls:
 #     - "164.312(e)(1)"
 #   gap: GAP-05
+package main
+
+import rego.v1
+
+resources := object.get(object.get(object.get(input, "planned_values", {}), "root_module", {}), "resources", [])
+
 intake_lambda_is_private if {
-	some lambda in input.resource_changes
-	lambda.type == "aws_lambda_function"
-	lambda.name == "intake"
-	vpc_config := lambda.change.after.vpc_config[0]
-	count(vpc_config.subnet_ids) == 2
-	lambda_security_group_is_configured(lambda, vpc_config)
-	some vpc in input.resource_changes
+	some lambda in resources
+	lambda.address == "aws_lambda_function.intake"
+	vpc_configs := object.get(lambda.values, "vpc_config", [])
+	count(vpc_configs) > 0
+	vpc_config := vpc_configs[0]
+	subnet_ids := object.get(vpc_config, "subnet_ids", [])
+	count(subnet_ids) == 2
+	security_group_ids := object.get(vpc_config, "security_group_ids", [])
+	count(security_group_ids) == 1
+	some vpc in resources
 	vpc.address == "aws_vpc.main"
-	every subnet_id in vpc_config.subnet_ids {
-		some subnet in input.resource_changes
-		subnet.type == "aws_subnet"
+	vpc_id := object.get(vpc.values, "id", null)
+	is_string(vpc_id)
+	vpc_id != ""
+	every subnet_id in subnet_ids {
+		some subnet in resources
 		startswith(subnet.address, "aws_subnet.private[")
-		subnet.change.after.id == subnet_id
-		subnet.change.after.vpc_id == vpc.change.after.id
+		subnet.values.id == subnet_id
+		subnet.values.vpc_id == vpc_id
 	}
-	endpoint_exists("aws_vpc_endpoint.s3", ".s3")
-	endpoint_exists("aws_vpc_endpoint.dynamodb", ".dynamodb")
-	some security_group in input.resource_changes
+	some security_group in resources
 	security_group.address == "aws_security_group.lambda"
-	count(object.get(security_group.change.after, "ingress", [])) == 0
-	egress_rules := object.get(security_group.change.after, "egress", [])
+	security_group.values.id == security_group_ids[0]
+	count(object.get(security_group.values, "ingress", [])) == 0
+	egress_rules := object.get(security_group.values, "egress", [])
 	count(egress_rules) == 2
 	every rule in egress_rules {
 		rule.protocol == "tcp"
 		rule.from_port == 443
 		rule.to_port == 443
+		count(object.get(rule, "prefix_list_ids", [])) == 1
 	}
-	unknown_egress_rules := object.get(security_group.change.after_unknown, "egress", [])
-	count(unknown_egress_rules) == 2
-	every unknown_rule in unknown_egress_rules { unknown_rule.prefix_list_ids == true }
-	count([association |
-		some association in input.resource_changes
-		association.type == "aws_route_table_association"
-		startswith(association.address, "aws_route_table_association.private[")
-	]) == 2
-}
-
-lambda_security_group_is_configured(lambda, vpc_config) if {
-	count(object.get(vpc_config, "security_group_ids", [])) == 1
-}
-
-lambda_security_group_is_configured(lambda, vpc_config) if {
-	lambda.change.after_unknown.vpc_config[0].security_group_ids == true
+	endpoint_exists("aws_vpc_endpoint.s3", ".s3")
+	endpoint_exists("aws_vpc_endpoint.dynamodb", ".dynamodb")
+	private_routes_cover_subnets(subnet_ids)
 }
 
 endpoint_exists(address, service_suffix) if {
-	some endpoint in input.resource_changes
+	some endpoint in resources
 	endpoint.address == address
-	endpoint.change.after.vpc_endpoint_type == "Gateway"
-	endswith(endpoint.change.after.service_name, service_suffix)
-	endpoint_route_table_is_configured(endpoint)
+	endpoint.values.vpc_endpoint_type == "Gateway"
+	endswith(endpoint.values.service_name, service_suffix)
+	count(object.get(endpoint.values, "route_table_ids", [])) > 0
 }
 
-endpoint_route_table_is_configured(endpoint) if {
-	count(endpoint.change.after.route_table_ids) > 0
+private_routes_cover_subnets(subnet_ids) if {
+	associations := [association |
+		some association in resources
+		startswith(association.address, "aws_route_table_association.private[")
+	]
+	count(associations) == 2
+	{association.values.subnet_id | some association in associations} == {subnet_id | some subnet_id in subnet_ids}
 }
 
-endpoint_route_table_is_configured(endpoint) if {
-	endpoint.change.after_unknown.route_table_ids == true
+deny contains msg if {
+	not intake_lambda_is_private
+	msg := "GAP-05: intake Lambda must use both private subnets, restricted HTTPS egress, and S3/DynamoDB gateway endpoints."
 }

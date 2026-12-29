@@ -2,20 +2,53 @@ package main
 
 import rego.v1
 
-test_gap04_accepts_enabled_versioning if {
-  plan := {"resource_changes": [{
-    "type": "aws_s3_bucket_versioning",
-    "name": "uploads",
-    "change": {"after": {"versioning_configuration": [{"status": "Enabled"}]}}
-  }]}
-  uploads_versioning_enabled with input as plan
+resources(bucket_id, versioning_bucket, status) := [
+  {"address": "aws_s3_bucket.uploads", "values": {"id": bucket_id}},
+  {"address": "aws_s3_bucket_versioning.uploads", "values": {
+    "bucket": versioning_bucket,
+    "versioning_configuration": [{"status": status}]
+  }}
+]
+
+test_gap04_accepts_enabled_versioning_for_uploads_bucket if {
+  plan := {"planned_values": {"root_module": {"resources": resources("uploads-id", "uploads-id", "Enabled")}}}
+  denials := deny with input as plan
+  count(denials) == 0
 }
 
 test_gap04_rejects_suspended_versioning if {
-  plan := {"resource_changes": [{
-    "type": "aws_s3_bucket_versioning",
-    "name": "uploads",
-    "change": {"after": {"versioning_configuration": [{"status": "Suspended"}]}}
-  }]}
-  not uploads_versioning_enabled with input as plan
+  plan := {"planned_values": {"root_module": {"resources": resources("uploads-id", "uploads-id", "Suspended")}}}
+  denials := deny with input as plan
+  count(denials) == 1
+}
+
+test_gap04_rejects_versioning_for_unrelated_bucket if {
+  plan := {"planned_values": {"root_module": {"resources": resources("uploads-id", "other-id", "Enabled")}}}
+  denials := deny with input as plan
+  count(denials) == 1
+}
+
+test_gap04_rejects_missing_upload_bucket_id if {
+  plan := {"planned_values": {"root_module": {"resources": [
+    {"address": "aws_s3_bucket.uploads", "values": {}},
+    {"address": "aws_s3_bucket_versioning.uploads", "values": {
+      "bucket": "uploads-id",
+      "versioning_configuration": [{"status": "Enabled"}]
+    }}
+  ]}}}
+  denials := deny with input as plan
+  count(denials) == 1
+}
+
+test_gap04_rejects_missing_versioning_resource if {
+  plan := {"planned_values": {"root_module": {"resources": [
+    {"address": "aws_s3_bucket.uploads", "values": {"id": "uploads-id"}}
+  ]}}}
+  denials := deny with input as plan
+  count(denials) == 1
+}
+
+test_gap04_rejects_absent_plan_structure if {
+  denials := deny with input as {}
+  count(denials) == 1
 }

@@ -1,80 +1,63 @@
-package main
-
-import rego.v1
-
-default allowed_actions := {
-	"dynamodb:PutItem",
-	"s3:PutObject",
-}
-
-deny contains msg if {
-	not intake_permissions_are_scoped
-	msg := "GAP-07: Lambda data permissions must be limited to PutItem and PutObject on the workload resources"
-}
-
-deny contains msg if {
-	not intake_kms_permissions_are_scoped
-	msg := "GAP-07: Lambda table-key decrypt permission must be limited to the intake CMK through DynamoDB"
-}
-
 # METADATA
 # title: Restrict the intake Lambda data permissions
 # custom:
 #   framework: HIPAA Security Rule
 #   controls:
 #     - "164.312(a)(1)"
-#   gap: GAP-07
+package main
+
+import rego.v1
+
+resources := object.get(object.get(object.get(input, "planned_values", {}), "root_module", {}), "resources", [])
+
 intake_permissions_are_scoped if {
-	some rc in input.resource_changes
-	rc.type == "aws_iam_role_policy"
-	rc.name == "lambda_inline"
-	policy := json.unmarshal(rc.change.after.policy)
+	some policy_resource in resources
+	policy_resource.address == "aws_iam_role_policy.lambda_inline"
+	policy := json.unmarshal(policy_resource.values.policy)
 	statements := [statement | some statement in policy.Statement; statement.Effect == "Allow"]
 	count(statements) == 2
-	scoped_statement(statements, "dynamodb:PutItem", "aws_dynamodb_table.intake")
-	scoped_statement(statements, "s3:PutObject", "aws_s3_bucket.uploads")
+	some table in resources
+	table.address == "aws_dynamodb_table.intake"
+	some bucket in resources
+	bucket.address == "aws_s3_bucket.uploads"
+	dynamodb_statement := [statement | some statement in statements; statement.Action == ["dynamodb:PutItem"]]
+	count(dynamodb_statement) == 1
+	dynamodb_statement[0].Resource == table.values.arn
+	s3_statement := [statement | some statement in statements; statement.Action == ["s3:PutObject"]]
+	count(s3_statement) == 1
+	s3_statement[0].Resource == sprintf("%s/uploads/*", [bucket.values.arn])
 	every statement in statements {
 		is_array(statement.Action)
 		count(statement.Action) == 1
-		action := statement.Action[0]
-		action in allowed_actions
-		not endswith(action, "*")
 		is_string(statement.Resource)
 		statement.Resource != "*"
 	}
-	{statement.Action[0] | some statement in statements} == allowed_actions
 }
 
 intake_kms_permissions_are_scoped if {
-	some rc in input.resource_changes
-	rc.type == "aws_iam_role_policy"
-	rc.name == "lambda_kms"
-	policy := json.unmarshal(rc.change.after.policy)
+	some policy_resource in resources
+	policy_resource.address == "aws_iam_role_policy.lambda_kms"
+	policy := json.unmarshal(policy_resource.values.policy)
 	statements := [statement | some statement in policy.Statement; statement.Effect == "Allow"]
 	count(statements) == 1
 	statement := statements[0]
 	statement.Action == ["kms:Decrypt"]
-	some key in input.resource_changes
+	some key in resources
 	key.address == "aws_kms_key.phi"
-	statement.Resource == key.change.after.arn
-	some table in input.resource_changes
+	statement.Resource == key.values.arn
+	some table in resources
 	table.address == "aws_dynamodb_table.intake"
-	statement.Condition.StringEquals["kms:ViaService"] == "dynamodb.us-east-1.amazonaws.com"
-	statement.Condition.StringEquals["kms:EncryptionContext:aws:dynamodb:tableName"] == table.change.after.name
+	key_region := split(key.values.arn, ":")[3]
+	statement.Condition.StringEquals["kms:ViaService"] == sprintf("dynamodb.%s.amazonaws.com", [key_region])
+	statement.Condition.StringEquals["kms:EncryptionContext:aws:dynamodb:tableName"] == table.values.name
 }
 
-scoped_statement(statements, action, resource_address) if {
-	some statement in statements
-	statement.Action == [action]
-	some resource in input.resource_changes
-	resource.address == resource_address
-	statement.Resource == resource.change.after.arn
+deny contains msg if {
+	not intake_permissions_are_scoped
+	msg := "GAP-07: Lambda data permissions must be limited to PutItem and PutObject on the workload resources."
 }
 
-scoped_statement(statements, "s3:PutObject", resource_address) if {
-	some statement in statements
-	statement.Action == ["s3:PutObject"]
-	some resource in input.resource_changes
-	resource.address == resource_address
-	statement.Resource == sprintf("%s/uploads/*", [resource.change.after.arn])
+deny contains msg if {
+	not intake_kms_permissions_are_scoped
+	msg := "GAP-07: Lambda table-key decrypt permission must be limited to the intake CMK through DynamoDB."
 }

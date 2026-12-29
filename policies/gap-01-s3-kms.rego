@@ -1,12 +1,3 @@
-package main
-
-import rego.v1
-
-deny contains msg if {
-	not uploads_use_customer_key
-	msg := "GAP-01: uploads must use SSE-KMS with the configured customer-managed key"
-}
-
 # METADATA
 # title: Require customer-managed KMS encryption for uploads
 # custom:
@@ -14,22 +5,36 @@ deny contains msg if {
 #   controls:
 #     - "164.312(a)(2)(iv)"
 #   gap: GAP-01
+package main
+
+import rego.v1
+
+resources := object.get(object.get(object.get(input, "planned_values", {}), "root_module", {}), "resources", [])
+
 uploads_use_customer_key if {
-	some rc in input.resource_changes
-	rc.type == "aws_s3_bucket_server_side_encryption_configuration"
-	rc.name == "uploads"
-	rc.change.after.rule[0].apply_server_side_encryption_by_default[0].sse_algorithm == "aws:kms"
-	some key in input.resource_changes
-	key.type == "aws_kms_key"
-	key.name == "phi"
-	key.change.after.enable_key_rotation == true
-	kms_reference_matches_key(rc, key)
+	some bucket in resources
+	bucket.address == "aws_s3_bucket.uploads"
+	bucket_id := object.get(bucket.values, "id", null)
+	is_string(bucket_id)
+	bucket_id != ""
+	some config in resources
+	config.address == "aws_s3_bucket_server_side_encryption_configuration.uploads"
+	object.get(config.values, "bucket", null) == bucket_id
+	rules := object.get(config.values, "rule", [])
+	count(rules) > 0
+	encryption := object.get(rules[0], "apply_server_side_encryption_by_default", [])
+	count(encryption) > 0
+	encryption[0].sse_algorithm == "aws:kms"
+	some key in resources
+	key.address == "aws_kms_key.phi"
+	key_arn := object.get(key.values, "arn", null)
+	is_string(key_arn)
+	key_arn != ""
+	key.values.enable_key_rotation == true
+	encryption[0].kms_master_key_id == key_arn
 }
 
-kms_reference_matches_key(rc, key) if {
-	rc.change.after.rule[0].apply_server_side_encryption_by_default[0].kms_master_key_id == key.change.after.arn
-}
-
-kms_reference_matches_key(rc, key) if {
-	rc.change.after_unknown.rule[0].apply_server_side_encryption_by_default[0].kms_master_key_id == true
+deny contains msg if {
+	not uploads_use_customer_key
+	msg := "GAP-01: uploads must use SSE-KMS with the rotating PHI customer-managed key."
 }
