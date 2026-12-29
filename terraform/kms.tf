@@ -45,6 +45,19 @@ resource "aws_kms_key" "phi" {
         }
       },
       {
+        Sid       = "AllowLambdaToDecryptIntakeTableKeyThroughDynamoDB"
+        Effect    = "Allow"
+        Principal = { AWS = aws_iam_role.lambda.arn }
+        Action    = ["kms:Decrypt"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = {
+            "kms:ViaService"                               = "dynamodb.${var.aws_region}.amazonaws.com"
+            "kms:EncryptionContext:aws:dynamodb:tableName" = "${local.name_prefix}-submissions-${local.suffix}"
+          }
+        }
+      },
+      {
         Sid       = "AllowLambdaToWriteS3ObjectsWithKey"
         Effect    = "Allow"
         Principal = { AWS = aws_iam_role.lambda.arn }

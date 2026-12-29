@@ -49,7 +49,7 @@
                 "uuid": "89d217c2-b172-4939-ae18-751cb50191ad",
                 "control-id": "hipaa-164-312-a-1",
                 "props": [{"name": "gaps", "value": "GAP-07"}, {"name": "status", "value": "configured; live evidence pending"}],
-                "description": "The Lambda inline policy is restricted to DynamoDB PutItem and S3 PutObject on workload resources, checked by policies/gap-07-least-privilege.rego.",
+                "description": "The Lambda inline policy is restricted to DynamoDB PutItem and S3 PutObject on workload resources. A separate KMS policy permits only table-scoped kms:Decrypt through DynamoDB. Both are checked by policies/gap-07-least-privilege.rego.",
                 "statements": [{"statement-id": "hipaa-164-312-a-1_smt", "uuid": "a49ef982-d1dc-4880-9e13-3cf620b3895e", "description": "Least-privilege data actions are defined. Inspect the applied IAM policy and validate successful intended writes and denied unintended access."}]
               }
             ]

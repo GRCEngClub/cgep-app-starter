@@ -181,6 +181,28 @@ resource "aws_iam_role_policy" "lambda_inline" {
   })
 }
 
+# DynamoDB decrypts its table key on behalf of the caller. Keep this narrowly
+# scoped KMS permission separate from the table/object write policy above.
+resource "aws_iam_role_policy" "lambda_kms" {
+  name = "intake-table-kms-decrypt"
+  role = aws_iam_role.lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["kms:Decrypt"]
+      Resource = aws_kms_key.phi.arn
+      Condition = {
+        StringEquals = {
+          "kms:ViaService"                               = "dynamodb.${var.aws_region}.amazonaws.com"
+          "kms:EncryptionContext:aws:dynamodb:tableName" = aws_dynamodb_table.intake.name
+        }
+      }
+    }]
+  })
+}
+
 resource "aws_lambda_function" "intake" {
   function_name    = "${local.name_prefix}-handler-${local.suffix}"
   role             = aws_iam_role.lambda.arn

@@ -53,6 +53,11 @@ expect_policy_rejects \
   "wildcard DynamoDB permissions"
 
 expect_policy_rejects \
+  gap-07-least-privilege.rego \
+  '(.resource_changes[] | select(.address == "aws_iam_role_policy.lambda_kms").change.after.policy) |= (fromjson | .Statement[0].Action = ["kms:*"] | tojson)' \
+  "wildcard KMS permissions"
+
+expect_policy_rejects \
   gap-05-lambda-private-network.rego \
   '(.resource_changes[] | select(.address == "aws_lambda_function.intake").change.after.vpc_config[0].subnet_ids) = []' \
   "Lambda detached from the private subnets"

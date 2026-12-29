@@ -28,7 +28,7 @@
       "address": "aws_dynamodb_table.intake",
       "type": "aws_dynamodb_table",
       "name": "intake",
-      "change": {"actions": ["update"], "after": {"arn": "arn:aws:dynamodb:us-east-1:111122223333:table/intake", "server_side_encryption": [{"enabled": true, "kms_key_arn": "arn:aws:kms:us-east-1:111122223333:key/test"}]}, "after_unknown": {}}
+      "change": {"actions": ["update"], "after": {"name": "intake-test", "arn": "arn:aws:dynamodb:us-east-1:111122223333:table/intake", "server_side_encryption": [{"enabled": true, "kms_key_arn": "arn:aws:kms:us-east-1:111122223333:key/test"}]}, "after_unknown": {}}
     },
     {
       "address": "aws_s3_bucket_policy.uploads_tls",
@@ -53,6 +53,16 @@
       "change": {
         "actions": ["update"],
         "after": {"policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"dynamodb:PutItem\"],\"Resource\":\"arn:aws:dynamodb:us-east-1:111122223333:table/intake\"},{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\"],\"Resource\":\"arn:aws:s3:::uploads-test/uploads/*\"}]}"},
+        "after_unknown": {}
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.lambda_kms",
+      "type": "aws_iam_role_policy",
+      "name": "lambda_kms",
+      "change": {
+        "actions": ["create"],
+        "after": {"policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"kms:Decrypt\"],\"Resource\":\"arn:aws:kms:us-east-1:111122223333:key/test\",\"Condition\":{\"StringEquals\":{\"kms:ViaService\":\"dynamodb.us-east-1.amazonaws.com\",\"kms:EncryptionContext:aws:dynamodb:tableName\":\"intake-test\"}}}]}"},
         "after_unknown": {}
       }
     },

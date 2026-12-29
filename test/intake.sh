@@ -22,7 +22,7 @@ TABLE_SSE_STATUS=$(aws dynamodb describe-table \
 post_and_verify() {
   local payload="$1"
   local expects_attachment="$2"
-  local response submission_id stored_id object_key kms_key_id
+  local response submission_id stored_id object_key object_metadata s3_sse s3_kms_key s3_version_id
 
   response=$(curl --fail --silent --show-error -X POST "$API_URL" \
     -H 'content-type: application/json' \
@@ -38,11 +38,17 @@ post_and_verify() {
 
   if [[ "$expects_attachment" == "true" ]]; then
     object_key="uploads/$submission_id.bin"
-    kms_key_id=$(aws s3api head-object \
+    object_metadata=$(aws s3api head-object \
       --bucket "$UPLOAD_BUCKET" --key "$object_key" \
-      --query SSEKMSKeyId --output text)
-    [[ "$kms_key_id" == "$KMS_KEY_ARN" ]]
-    echo "PASS: DynamoDB record and S3 attachment use the configured customer KMS key"
+      --query '{ServerSideEncryption:ServerSideEncryption,SSEKMSKeyId:SSEKMSKeyId,VersionId:VersionId}' \
+      --output json)
+    s3_sse=$(printf '%s' "$object_metadata" | jq -er '.ServerSideEncryption')
+    s3_kms_key=$(printf '%s' "$object_metadata" | jq -er '.SSEKMSKeyId')
+    s3_version_id=$(printf '%s' "$object_metadata" | jq -er '.VersionId | strings | select(length > 0 and . != "null")')
+    [[ "$s3_sse" == "aws:kms" ]]
+    [[ "$s3_kms_key" == "$KMS_KEY_ARN" ]]
+    [[ -n "$s3_version_id" ]]
+    echo "PASS: DynamoDB record and S3 attachment verified (key=$object_key, version=$s3_version_id, SSE-KMS key matches)"
   else
     echo "PASS: DynamoDB record verified"
   fi
