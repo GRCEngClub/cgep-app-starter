@@ -72,6 +72,9 @@ To validate and then apply one local saved plan (after Terraform is initialized 
 
 ```bash
 umask 077
+export TF_VAR_github_repository=OWNER/REPO
+export TF_VAR_github_owner_id=OWNER_ID
+export TF_VAR_github_repository_id=REPOSITORY_ID
 terraform -chdir=terraform plan -input=false -out=tfplan
 terraform -chdir=terraform show -json tfplan > terraform/plan.json
 make policy-test PLAN_JSON=terraform/plan.json

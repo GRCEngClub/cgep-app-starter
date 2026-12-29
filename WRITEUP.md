@@ -50,6 +50,10 @@ terraform -chdir=terraform plan -input=false \
 terraform -chdir=terraform show oidc-bootstrap.tfplan
 terraform -chdir=terraform apply -input=false oidc-bootstrap.tfplan
 terraform -chdir=terraform output -raw github_actions_role_arn
+gh variable set AWS_ROLE_ARN --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw github_actions_role_arn)"
+gh variable set AWS_REGION --repo OWNER/REPO --body us-east-1
+gh variable set OIDC_OWNER_ID --repo OWNER/REPO --body OWNER_ID
+gh variable set OIDC_REPOSITORY_ID --repo OWNER/REPO --body REPOSITORY_ID
 ```
 
 Review the targeted plan before applying; this bootstrap provisions the OIDC provider and role, not the workload. Set the resulting role ARN and `us-east-1` as repository variables `AWS_ROLE_ARN` and `AWS_REGION`, and set the IDs used at bootstrap as `OIDC_OWNER_ID` and `OIDC_REPOSITORY_ID`. The workflow supplies `github.repository` itself as the owner/repository name. The role has **no AWS permission policy attached by this repository**: attach a separately reviewed least-privilege policy for the Terraform backend/state lock, required resource actions, and evidence uploads restricted to `capstone/<run-id>/<attempt>/`. Do not give the deployment role to pull-request workflows. The PR validation workflow uses offline Terraform validation and synthetic policy tests only; it has no `id-token: write` permission or AWS credentials. This avoids exposing state, AWS credentials, or a trusted signer to untrusted PR code.

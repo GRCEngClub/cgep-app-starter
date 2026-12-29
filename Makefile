@@ -36,7 +36,7 @@ plan: ## Show what deploy would do
 test: ## Smoke test the deployed API
 	@$(CREDS) && TERRAFORM="$(TERRAFORM)" bash test/intake.sh
 
-policy-test: ## Test Rego guardrails against safe synthetic plans
+policy-test: ## Test Rego guardrails against synthetic plans and optional PLAN_JSON
 	bash scripts/policy-gate.sh "$(PLAN_JSON)"
 
 audit-test: ## Verify Object Lock defaults and CloudTrail delivery after apply

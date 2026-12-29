@@ -74,7 +74,7 @@ jobs:
         working-directory: terraform
         run: terraform plan -input=false -out="$TF_PLAN"
 
-      - name: Check plan and run synthetic regressions
+      - name: Run policy gate against saved plan
         working-directory: .
         run: |
           umask 077
