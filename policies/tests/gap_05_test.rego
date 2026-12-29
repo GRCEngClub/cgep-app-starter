@@ -1,4 +1,4 @@
-package main
+package cgep.gap05
 
 import rego.v1
 
@@ -28,6 +28,11 @@ private_plan := {"planned_values": {"root_module": {"resources": [
   {"address": "aws_route_table_association.private[1]", "values": {"subnet_id": "subnet-b", "route_table_id": "rtb-private"}}
 ]}}}
 
+resources_without(address) := [resource |
+  some resource in private_plan.planned_values.root_module.resources
+  resource.address != address
+]
+
 test_gap05_accepts_private_lambda_networking if {
   denials := deny with input as private_plan
   count(denials) == 0
@@ -46,6 +51,23 @@ test_gap05_rejects_missing_gateway_endpoint if {
   plan := {"planned_values": {"root_module": {"resources": resources}}}
   denials := deny with input as plan
   count(denials) == 1
+}
+
+test_gap05_rejects_each_missing_required_resource if {
+  every address in [
+    "aws_vpc.main",
+    "aws_subnet.private[0]",
+    "aws_subnet.private[1]",
+    "aws_security_group.lambda",
+    "aws_vpc_endpoint.s3",
+    "aws_vpc_endpoint.dynamodb",
+    "aws_route_table_association.private[0]",
+    "aws_route_table_association.private[1]"
+  ] {
+    plan := {"planned_values": {"root_module": {"resources": resources_without(address)}}}
+    denials := deny with input as plan
+    count(denials) == 1
+  }
 }
 
 test_gap05_rejects_subnet_outside_starter_vpc if {

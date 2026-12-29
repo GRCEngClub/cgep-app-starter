@@ -5,7 +5,7 @@
 #   controls:
 #     - "164.312(a)(2)(iv)"
 #   gap: GAP-02
-package main
+package cgep.gap02
 
 import rego.v1
 

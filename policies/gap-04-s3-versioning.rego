@@ -5,7 +5,7 @@
 #   controls: ["164.308(a)(7)"]
 #   severity: high
 #   remediation: Enable versioning on the uploads bucket.
-package main
+package cgep.gap04
 
 import rego.v1
 

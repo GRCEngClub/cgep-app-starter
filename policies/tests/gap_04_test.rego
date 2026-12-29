@@ -1,4 +1,4 @@
-package main
+package cgep.gap04
 
 import rego.v1
 
@@ -31,6 +31,17 @@ test_gap04_rejects_versioning_for_unrelated_bucket if {
 test_gap04_rejects_missing_upload_bucket_id if {
   plan := {"planned_values": {"root_module": {"resources": [
     {"address": "aws_s3_bucket.uploads", "values": {}},
+    {"address": "aws_s3_bucket_versioning.uploads", "values": {
+      "bucket": "uploads-id",
+      "versioning_configuration": [{"status": "Enabled"}]
+    }}
+  ]}}}
+  denials := deny with input as plan
+  count(denials) == 1
+}
+
+test_gap04_rejects_missing_upload_bucket if {
+  plan := {"planned_values": {"root_module": {"resources": [
     {"address": "aws_s3_bucket_versioning.uploads", "values": {
       "bucket": "uploads-id",
       "versioning_configuration": [{"status": "Enabled"}]

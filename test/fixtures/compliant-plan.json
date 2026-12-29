@@ -1,6 +1,131 @@
 {
   "format_version": "1.2",
   "terraform_version": "1.17.3",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_kms_key.phi",
+          "values": {
+            "arn": "arn:aws:kms:us-east-1:111122223333:key/test",
+            "enable_key_rotation": true
+          }
+        },
+        {
+          "address": "aws_s3_bucket.uploads",
+          "values": {
+            "id": "uploads-test",
+            "arn": "arn:aws:s3:::uploads-test"
+          }
+        },
+        {
+          "address": "aws_s3_bucket_server_side_encryption_configuration.uploads",
+          "values": {
+            "bucket": "uploads-test",
+            "rule": [{
+              "apply_server_side_encryption_by_default": [{
+                "sse_algorithm": "aws:kms",
+                "kms_master_key_id": "arn:aws:kms:us-east-1:111122223333:key/test"
+              }]
+            }]
+          }
+        },
+        {
+          "address": "aws_dynamodb_table.intake",
+          "values": {
+            "name": "intake-test",
+            "arn": "arn:aws:dynamodb:us-east-1:111122223333:table/intake-test",
+            "server_side_encryption": [{
+              "enabled": true,
+              "kms_key_arn": "arn:aws:kms:us-east-1:111122223333:key/test"
+            }]
+          }
+        },
+        {
+          "address": "aws_s3_bucket_policy.uploads_tls",
+          "values": {
+            "bucket": "uploads-test",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::uploads-test\",\"arn:aws:s3:::uploads-test/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}"
+          }
+        },
+        {
+          "address": "aws_s3_bucket_versioning.uploads",
+          "values": {
+            "bucket": "uploads-test",
+            "versioning_configuration": [{"status": "Enabled"}]
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.lambda_inline",
+          "values": {
+            "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"dynamodb:PutItem\"],\"Resource\":\"arn:aws:dynamodb:us-east-1:111122223333:table/intake-test\"},{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\"],\"Resource\":\"arn:aws:s3:::uploads-test/uploads/*\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.lambda_kms",
+          "values": {
+            "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"kms:Decrypt\"],\"Resource\":\"arn:aws:kms:us-east-1:111122223333:key/test\",\"Condition\":{\"StringEquals\":{\"kms:ViaService\":\"dynamodb.us-east-1.amazonaws.com\",\"kms:EncryptionContext:aws:dynamodb:tableName\":\"intake-test\"}}}]}"
+          }
+        },
+        {
+          "address": "aws_lambda_function.intake",
+          "values": {
+            "vpc_config": [{
+              "subnet_ids": ["subnet-private-a", "subnet-private-b"],
+              "security_group_ids": ["sg-lambda"]
+            }]
+          }
+        },
+        {
+          "address": "aws_vpc.main",
+          "values": {"id": "vpc-test"}
+        },
+        {
+          "address": "aws_subnet.private[0]",
+          "values": {"id": "subnet-private-a", "vpc_id": "vpc-test"}
+        },
+        {
+          "address": "aws_subnet.private[1]",
+          "values": {"id": "subnet-private-b", "vpc_id": "vpc-test"}
+        },
+        {
+          "address": "aws_security_group.lambda",
+          "values": {
+            "id": "sg-lambda",
+            "ingress": [],
+            "egress": [
+              {"protocol": "tcp", "from_port": 443, "to_port": 443, "prefix_list_ids": ["pl-s3"]},
+              {"protocol": "tcp", "from_port": 443, "to_port": 443, "prefix_list_ids": ["pl-dynamodb"]}
+            ]
+          }
+        },
+        {
+          "address": "aws_vpc_endpoint.s3",
+          "values": {
+            "vpc_endpoint_type": "Gateway",
+            "service_name": "com.amazonaws.us-east-1.s3",
+            "route_table_ids": ["rtb-private"]
+          }
+        },
+        {
+          "address": "aws_vpc_endpoint.dynamodb",
+          "values": {
+            "vpc_endpoint_type": "Gateway",
+            "service_name": "com.amazonaws.us-east-1.dynamodb",
+            "route_table_ids": ["rtb-private"]
+          }
+        },
+        {
+          "address": "aws_route_table_association.private[0]",
+          "values": {"subnet_id": "subnet-private-a", "route_table_id": "rtb-private"}
+        },
+        {
+          "address": "aws_route_table_association.private[1]",
+          "values": {"subnet_id": "subnet-private-b", "route_table_id": "rtb-private"}
+        }
+      ]
+    }
+  },
   "resource_changes": [
     {
       "address": "aws_kms_key.phi",

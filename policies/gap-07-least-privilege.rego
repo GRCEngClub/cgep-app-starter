@@ -4,7 +4,7 @@
 #   framework: HIPAA Security Rule
 #   controls:
 #     - "164.312(a)(1)"
-package main
+package cgep.gap07
 
 import rego.v1
 
