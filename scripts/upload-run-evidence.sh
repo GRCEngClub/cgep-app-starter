@@ -28,7 +28,7 @@ case "${GITHUB_EVENT_NAME:-}:${GITHUB_REF:-}" in
     source_run_id="${GITHUB_RUN_ID:-}"
     source_run_attempt="${GITHUB_RUN_ATTEMPT:-}"
     ;;
-  workflow_run:refs/heads/main)
+  pull_request_target:refs/heads/main)
     if [[ "${EVIDENCE_CHANNEL:-}" != "pr" || "$SOURCE_EVENT_NAME" != "pull_request" ]]; then
       echo "Only the trusted PR evidence collector may upload to the pr channel" >&2
       exit 2

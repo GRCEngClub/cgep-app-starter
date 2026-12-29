@@ -3,11 +3,11 @@ name: GRC plan, policy, apply, sign, and upload
 on:
   pull_request:
     branches: [main]
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
   push:
     branches: [main]
-  workflow_run:
-    workflows: ["GRC plan, policy, apply, sign, and upload"]
-    types: [completed]
 
 permissions:
   contents: read
@@ -425,33 +425,39 @@ jobs:
 
   pr-evidence-collector:
     if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment: pr-evidence
+    concurrency:
+      group: pr-evidence-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: true
     permissions:
       actions: read
       contents: read
       id-token: write
+      statuses: write
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
       VAULT: ${{ vars.VAULT || vars.EVIDENCE_BUCKET }}
       EVIDENCE_CHANNEL: pr
-      SOURCE_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
-      SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
-      SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-      SOURCE_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-      SOURCE_HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
-      SOURCE_MERGE_SHA: ${{ github.event.workflow_run.head_sha }}
-      SOURCE_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-      SOURCE_HEAD_REF: ${{ github.event.workflow_run.pull_requests[0].head.ref }}
+      SOURCE_REPOSITORY: ${{ github.repository }}
+      SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      SOURCE_PR_NUMBER: ${{ github.event.pull_request.number }}
+      SOURCE_HEAD_REF: ${{ github.event.pull_request.head.ref }}
     steps:
       - name: Checkout trusted default-branch collector
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: main
+
+      - name: Mark PR evidence check pending
+        id: mark_pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/pr-evidence-status.sh pending "Evidence signing and upload in progress"
 
       - name: Prepare private collector directories
         env:
@@ -466,12 +472,59 @@ jobs:
             echo "RUN_EVIDENCE=$RUN_EVIDENCE"
           } >> "$GITHUB_ENV"
 
+      - name: Find completed source PR run
+        id: source_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          response="$RUNNER_TEMP/pr-workflow-runs.json"
+          endpoint="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/grc-gate.yml/runs"
+          for attempt in $(seq 1 60); do
+            curl --fail --silent --show-error \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header "Accept: application/vnd.github+json" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              --get \
+              --data-urlencode "event=pull_request" \
+              --data-urlencode "per_page=100" \
+              "$endpoint" > "$response"
+            source_run="$(jq -ce \
+              --arg head_sha "$PR_HEAD_SHA" \
+              --arg pr_number "$PR_NUMBER" '
+                [
+                  .workflow_runs[] |
+                  select(.event == "pull_request" and
+                    any(.pull_requests[]?;
+                      (.number | tostring) == $pr_number and .head.sha == $head_sha))
+                ] |
+                sort_by(.created_at, .run_attempt) |
+                last // empty
+              ' "$response" 2>/dev/null)" || source_run=""
+            if [[ -n "$source_run" && "$(jq -r '.status' <<<"$source_run")" == "completed" ]]; then
+              {
+                echo "run_id=$(jq -r '.id' <<<"$source_run")"
+                echo "run_attempt=$(jq -r '.run_attempt' <<<"$source_run")"
+                echo "run_conclusion=$(jq -r '.conclusion // "unknown"' <<<"$source_run")"
+                echo "merge_sha=$(jq -r '.head_sha' <<<"$source_run")"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$attempt" -lt 60 ]]; then
+              sleep 10
+            fi
+          done
+          echo "No completed GRC pull-request run found for PR $PR_NUMBER at $PR_HEAD_SHA" >&2
+          exit 1
+
       - name: Download source-run evidence artifact
         id: download_artifact
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
         with:
-          name: pr-evidence-${{ github.event.workflow_run.run_attempt }}
-          run-id: ${{ github.event.workflow_run.id }}
+          name: pr-evidence-${{ steps.source_run.outputs.run_attempt }}
+          run-id: ${{ steps.source_run.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/cgep-pr-artifact
 
@@ -480,11 +533,11 @@ jobs:
         if: always()
         env:
           SOURCE_REPOSITORY: ${{ env.SOURCE_REPOSITORY }}
-          SOURCE_RUN_ID: ${{ env.SOURCE_RUN_ID }}
-          SOURCE_RUN_ATTEMPT: ${{ env.SOURCE_RUN_ATTEMPT }}
-          SOURCE_RUN_CONCLUSION: ${{ env.SOURCE_RUN_CONCLUSION }}
+          SOURCE_RUN_ID: ${{ steps.source_run.outputs.run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ steps.source_run.outputs.run_attempt }}
+          SOURCE_RUN_CONCLUSION: ${{ steps.source_run.outputs.run_conclusion }}
           SOURCE_HEAD_SHA: ${{ env.SOURCE_HEAD_SHA }}
-          SOURCE_MERGE_SHA: ${{ env.SOURCE_MERGE_SHA }}
+          SOURCE_MERGE_SHA: ${{ steps.source_run.outputs.merge_sha }}
           SOURCE_PR_NUMBER: ${{ env.SOURCE_PR_NUMBER }}
           JQ_VERSION: jq
         run: bash scripts/collect-pr-evidence.sh "$ARTIFACT_DIR" "$RUN_EVIDENCE"
@@ -510,8 +563,8 @@ jobs:
           EVIDENCE_COMMIT_SHA: ${{ env.SOURCE_HEAD_SHA }}
           EVIDENCE_EVENT_NAME: pull_request
           EVIDENCE_REF: refs/pull/${{ env.SOURCE_PR_NUMBER }}/merge
-          EVIDENCE_RUN_ID: ${{ env.SOURCE_RUN_ID }}
-          EVIDENCE_RUN_ATTEMPT: ${{ env.SOURCE_RUN_ATTEMPT }}
+          EVIDENCE_RUN_ID: ${{ steps.source_run.outputs.run_id }}
+          EVIDENCE_RUN_ATTEMPT: ${{ steps.source_run.outputs.run_attempt }}
           COLLECTOR_RUN_ID: ${{ github.run_id }}
           COLLECTOR_RUN_ATTEMPT: ${{ github.run_attempt }}
           COSIGN_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/grc-gate.yml@refs/heads/main
@@ -539,11 +592,16 @@ jobs:
           SIGN_OUTCOME: ${{ steps.sign.outcome || 'skipped' }}
           SOURCE_EVENT_NAME: pull_request
           SOURCE_COMMIT_SHA: ${{ env.SOURCE_HEAD_SHA }}
+          SOURCE_RUN_ID: ${{ steps.source_run.outputs.run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ steps.source_run.outputs.run_attempt }}
         run: bash scripts/upload-run-evidence.sh "$RUN_EVIDENCE"
 
       - name: Final collector decision
+        id: collector_decision
         if: always()
         env:
+          PENDING_STATUS_OUTCOME: ${{ steps.mark_pending.outcome || 'skipped' }}
+          SOURCE_RUN_LOOKUP_OUTCOME: ${{ steps.source_run.outcome || 'skipped' }}
           DOWNLOAD_OUTCOME: ${{ steps.download_artifact.outcome || 'skipped' }}
           ARTIFACT_VALID: ${{ steps.sanitize.outputs.artifact_valid || 'false' }}
           COSIGN_INSTALL_OUTCOME: ${{ steps.install_cosign.outcome || 'skipped' }}
@@ -553,7 +611,9 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for stage in "Artifact download:$DOWNLOAD_OUTCOME" "Cosign installation:$COSIGN_INSTALL_OUTCOME" \
+          for stage in "Pending evidence status:$PENDING_STATUS_OUTCOME" \
+            "Source run lookup:$SOURCE_RUN_LOOKUP_OUTCOME" \
+            "Artifact download:$DOWNLOAD_OUTCOME" "Cosign installation:$COSIGN_INSTALL_OUTCOME" \
             "Sign:$SIGN_OUTCOME" "AWS evidence credentials:$AWS_CREDENTIALS_OUTCOME" "Upload:$UPLOAD_OUTCOME"; do
             if [[ "${stage#*:}" != "success" ]]; then
               echo "${stage%%:*} outcome was ${stage#*:}" >&2
@@ -565,3 +625,19 @@ jobs:
             failed=1
           fi
           exit "$failed"
+
+      - name: Publish required PR evidence status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          COLLECTOR_DECISION_OUTCOME: ${{ steps.collector_decision.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+          state=failure
+          description="Evidence signing or upload failed"
+          if [[ "$COLLECTOR_DECISION_OUTCOME" == "success" ]]; then
+            state=success
+            description="Evidence signed and uploaded"
+          fi
+          bash scripts/pr-evidence-status.sh "$state" "$description"
