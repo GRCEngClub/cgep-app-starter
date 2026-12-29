@@ -52,8 +52,8 @@ resource "aws_kms_key" "phi" {
         Resource  = "*"
         Condition = {
           StringEquals = {
-            "kms:ViaService"                        = "s3.${var.aws_region}.amazonaws.com"
-            "kms:EncryptionContext:aws:s3:arn"      = aws_s3_bucket.uploads.arn
+            "kms:ViaService"                   = "s3.${var.aws_region}.amazonaws.com"
+            "kms:EncryptionContext:aws:s3:arn" = aws_s3_bucket.uploads.arn
           }
         }
       }
@@ -92,9 +92,9 @@ resource "aws_kms_key" "evidence" {
         Resource  = "*"
         Condition = {
           StringEquals = {
-            "aws:SourceArn" = local.evidence_trail_arn
+            "aws:SourceArn"                            = local.evidence_trail_arn
             "kms:EncryptionContext:aws:cloudtrail:arn" = local.evidence_trail_arn
-            "kms:CallerAccount" = data.aws_caller_identity.current.account_id
+            "kms:CallerAccount"                        = data.aws_caller_identity.current.account_id
           }
         }
       }
