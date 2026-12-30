@@ -1,5 +1,5 @@
 # GitHub Actions can assume this role only from the exact protected main branch.
-# Attach a separately reviewed, least-privilege permission policy before enabling deployment.
+# Review and apply the scoped policy in github-actions-deployment-policy.tf before deployment.
 locals {
   github_owner               = split("/", var.github_repository)[0]
   github_repository_name     = split("/", var.github_repository)[1]
