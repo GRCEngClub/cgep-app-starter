@@ -4,6 +4,8 @@
 #   framework: HIPAA Security Rule
 #   controls:
 #     - "164.312(a)(2)(iv)"
+#   severity: high
+#   remediation: Enable DynamoDB server-side encryption with the rotating PHI customer-managed key.
 #   gap: GAP-02
 package cgep.gap02
 
@@ -31,5 +33,5 @@ intake_table_uses_customer_key if {
 
 deny contains msg if {
 	not intake_table_uses_customer_key
-	msg := "GAP-02: the intake table must use the rotating PHI customer-managed KMS key."
+	msg := "HIPAA 164.312(a)(2)(iv) | GAP-02 | The intake table must use the rotating PHI customer-managed KMS key."
 }

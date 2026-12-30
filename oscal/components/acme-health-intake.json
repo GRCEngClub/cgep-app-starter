@@ -3,10 +3,10 @@
     "uuid": "13c90b58-76ed-4553-a36f-62f69bd2c166",
     "metadata": {
       "title": "Acme Health Patient Intake API — CGE-P Component",
-      "last-modified": "2026-12-29T00:00:00Z",
-      "version": "1.0.0",
+      "last-modified": "2026-12-30T00:00:00Z",
+      "version": "1.1.0",
       "oscal-version": "1.1.2",
-      "remarks": "HIPAA Security Rule crosswalk for the Terraform-controlled patient-intake workload. Source configuration is present; live deployment and evidence remain pending as described in WRITEUP.md."
+      "remarks": "HIPAA Security Rule crosswalk for the Terraform-controlled patient-intake workload. Each implementation statement links to the versioned archive, checksum, and Cosign bundle from trusted-main run 53. The evidence vault is private and requires AWS authorization. Evidence supports the stated configuration and test results; it is not a compliance attestation."
     },
     "components": [
       {
@@ -16,7 +16,7 @@
         "description": "AWS API Gateway, Lambda, DynamoDB, S3, KMS, VPC, CloudTrail, and evidence-vault resources governed by this repository.",
         "props": [
           {"name": "framework", "value": "HIPAA Security Rule"},
-          {"name": "implementation-status", "value": "configured-in-source; live-verification-pending"}
+          {"name": "implementation-status", "value": "configured-in-source; run-53-live-evidence-linked"}
         ],
         "control-implementations": [
           {
@@ -27,30 +27,86 @@
               {
                 "uuid": "dc5da4d4-1034-4598-a3ad-5f6c2bf06bf6",
                 "control-id": "hipaa-164-312-a-2-iv",
-                "props": [{"name": "gaps", "value": "GAP-01,GAP-02"}, {"name": "status", "value": "configured; live evidence pending"}],
+                "props": [{"name": "gaps", "value": "GAP-01,GAP-02"}, {"name": "status", "value": "live configuration and intended writes verified by run 53; stored-record readback not performed"}],
                 "description": "The uploads bucket and intake table reference a customer-managed KMS key with rotation enabled. Policies gap-01-s3-kms.rego and gap-02-dynamodb-kms.rego check the planned configuration.",
-                "statements": [{"statement-id": "hipaa-164-312-a-2-iv_smt", "uuid": "4e8daf3c-1506-45f2-8f76-9ed48a5fc039", "description": "SSE-KMS and DynamoDB server-side encryption use the workload customer-managed key. Confirm the applied key configuration and successful test writes before claiming operational effectiveness."}]
+                "statements": [{
+                  "statement-id": "hipaa-164-312-a-2-iv_smt",
+                  "uuid": "4e8daf3c-1506-45f2-8f76-9ed48a5fc039",
+                  "description": "Run 53's reviewed configuration evidence records SSE-KMS and DynamoDB server-side encryption using the workload customer-managed key. The API smoke test completed intended writes; stored records and attachments were not read back.",
+                  "props": [
+                    {"name": "terraform-address", "value": "aws_kms_key.phi"},
+                    {"name": "terraform-address", "value": "aws_s3_bucket_server_side_encryption_configuration.uploads"},
+                    {"name": "terraform-address", "value": "aws_dynamodb_table.intake"}
+                  ],
+                  "links": [
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz?versionId=Qmhc8iz3dLyzzOaukVAj5OTcrGnDiBNN", "rel": "evidence", "media-type": "application/gzip", "text": "Signed evidence archive, trusted-main run 53"},
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz.sha256?versionId=5NYsx8fNbmCFGyATLu9IPPium03TCxju", "rel": "checksum", "media-type": "text/plain", "text": "SHA-256 checksum for the evidence archive"},
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz.sigstore.json?versionId=JQ6CpH5pD3J_x2VEvCanqNOgoPqJcufO", "rel": "signature", "media-type": "application/json", "text": "Cosign signature bundle for the evidence archive"}
+                  ]
+                }]
               },
               {
                 "uuid": "e55e8b3c-088e-4323-8942-3617fc955501",
                 "control-id": "hipaa-164-312-e-1",
-                "props": [{"name": "gaps", "value": "GAP-03,GAP-05"}, {"name": "status", "value": "configured; live evidence pending"}],
+                "props": [{"name": "gaps", "value": "GAP-03,GAP-05"}, {"name": "status", "value": "live configuration verified by run 53; negative non-TLS request test pending"}],
                 "description": "The uploads bucket denies insecure transport. The intake Lambda uses private subnets, closed ingress, restricted HTTPS egress, and S3/DynamoDB gateway endpoints. Policies gap-03-s3-tls.rego and gap-05-lambda-private-network.rego check the planned controls.",
-                "statements": [{"statement-id": "hipaa-164-312-e-1_smt", "uuid": "1e4cfc62-e173-4e28-bd48-ea2a3eb0dbf9", "description": "TLS-only bucket access and private workload routing are configured in Terraform. Verify the applied bucket policy, Lambda VPC attachment, endpoint routes, and end-to-end writes."}]
+                "statements": [{
+                  "statement-id": "hipaa-164-312-e-1_smt",
+                  "uuid": "1e4cfc62-e173-4e28-bd48-ea2a3eb0dbf9",
+                  "description": "Run 53's reviewed configuration evidence records the deployed bucket deny policy, Lambda VPC attachment, endpoint routes, and security-group rules. A deliberately rejected non-TLS request was not separately exercised.",
+                  "props": [
+                    {"name": "terraform-address", "value": "aws_s3_bucket_policy.uploads_tls"},
+                    {"name": "terraform-address", "value": "aws_lambda_function.intake"},
+                    {"name": "terraform-address", "value": "aws_security_group.lambda"},
+                    {"name": "terraform-address", "value": "aws_vpc_endpoint.s3"},
+                    {"name": "terraform-address", "value": "aws_vpc_endpoint.dynamodb"}
+                  ],
+                  "links": [
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz?versionId=Qmhc8iz3dLyzzOaukVAj5OTcrGnDiBNN", "rel": "evidence", "media-type": "application/gzip", "text": "Signed evidence archive, trusted-main run 53"},
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz.sha256?versionId=5NYsx8fNbmCFGyATLu9IPPium03TCxju", "rel": "checksum", "media-type": "text/plain", "text": "SHA-256 checksum for the evidence archive"},
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz.sigstore.json?versionId=JQ6CpH5pD3J_x2VEvCanqNOgoPqJcufO", "rel": "signature", "media-type": "application/json", "text": "Cosign signature bundle for the evidence archive"}
+                  ]
+                }]
               },
               {
                 "uuid": "f668981c-c07c-4c35-8501-696646f5906b",
                 "control-id": "hipaa-164-308-a-7",
-                "props": [{"name": "gaps", "value": "GAP-04"}, {"name": "status", "value": "configured; recovery exercise pending"}],
+                "props": [{"name": "gaps", "value": "GAP-04"}, {"name": "status", "value": "live versioning verified by run 53; recovery exercise pending"}],
                 "description": "S3 uploads versioning is explicitly enabled and checked by policies/gap-04-s3-versioning.rego. Versioning is a recovery aid, not a complete tested backup strategy.",
-                "statements": [{"statement-id": "hipaa-164-308-a-7_smt", "uuid": "44b77a80-b48d-4847-b955-4879bbdc0433", "description": "Versioning is configured. Perform and retain a version restore exercise before asserting recovery effectiveness."}]
+                "statements": [{
+                  "statement-id": "hipaa-164-308-a-7_smt",
+                  "uuid": "44b77a80-b48d-4847-b955-4879bbdc0433",
+                  "description": "Run 53's reviewed configuration evidence records versioning enabled on the uploads bucket. A version restore and recovery exercise has not been performed.",
+                  "props": [
+                    {"name": "terraform-address", "value": "aws_s3_bucket_versioning.uploads"}
+                  ],
+                  "links": [
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz?versionId=Qmhc8iz3dLyzzOaukVAj5OTcrGnDiBNN", "rel": "evidence", "media-type": "application/gzip", "text": "Signed evidence archive, trusted-main run 53"},
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz.sha256?versionId=5NYsx8fNbmCFGyATLu9IPPium03TCxju", "rel": "checksum", "media-type": "text/plain", "text": "SHA-256 checksum for the evidence archive"},
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz.sigstore.json?versionId=JQ6CpH5pD3J_x2VEvCanqNOgoPqJcufO", "rel": "signature", "media-type": "application/json", "text": "Cosign signature bundle for the evidence archive"}
+                  ]
+                }]
               },
               {
                 "uuid": "89d217c2-b172-4939-ae18-751cb50191ad",
                 "control-id": "hipaa-164-312-a-1",
-                "props": [{"name": "gaps", "value": "GAP-07"}, {"name": "status", "value": "configured; live evidence pending"}],
+                "props": [{"name": "gaps", "value": "GAP-07"}, {"name": "status", "value": "policy-enforced; live IAM readback and denied-action test pending"}],
                 "description": "The Lambda inline policy is restricted to DynamoDB PutItem and S3 PutObject on workload resources. A separate KMS policy permits only table-scoped kms:Decrypt through DynamoDB. Both are checked by policies/gap-07-least-privilege.rego.",
-                "statements": [{"statement-id": "hipaa-164-312-a-1_smt", "uuid": "a49ef982-d1dc-4880-9e13-3cf620b3895e", "description": "Least-privilege data actions are defined. Inspect the applied IAM policy and validate successful intended writes and denied unintended access."}]
+                "statements": [{
+                  "statement-id": "hipaa-164-312-a-1_smt",
+                  "uuid": "a49ef982-d1dc-4880-9e13-3cf620b3895e",
+                  "description": "The workflow applied policy-checked least-privilege IAM configuration. Run 53 did not capture an IAM API readback or a denied-action test.",
+                  "props": [
+                    {"name": "terraform-address", "value": "aws_iam_role_policy.lambda_inline"},
+                    {"name": "terraform-address", "value": "aws_iam_role_policy.lambda_kms"},
+                    {"name": "terraform-address", "value": "aws_kms_key.phi"}
+                  ],
+                  "links": [
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz?versionId=Qmhc8iz3dLyzzOaukVAj5OTcrGnDiBNN", "rel": "evidence", "media-type": "application/gzip", "text": "Signed evidence archive, trusted-main run 53"},
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz.sha256?versionId=5NYsx8fNbmCFGyATLu9IPPium03TCxju", "rel": "checksum", "media-type": "text/plain", "text": "SHA-256 checksum for the evidence archive"},
+                    {"href": "https://acme-health-intake-evidence-4611e44b.s3.us-east-1.amazonaws.com/main/52784787128/1/evidence.tar.gz.sigstore.json?versionId=JQ6CpH5pD3J_x2VEvCanqNOgoPqJcufO", "rel": "signature", "media-type": "application/json", "text": "Cosign signature bundle for the evidence archive"}
+                  ]
+                }]
               }
             ]
           }

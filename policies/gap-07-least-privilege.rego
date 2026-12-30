@@ -4,6 +4,9 @@
 #   framework: HIPAA Security Rule
 #   controls:
 #     - "164.312(a)(1)"
+#   severity: high
+#   remediation: Limit Lambda permissions to PutItem, PutObject on uploads/*, and table-scoped kms:Decrypt through DynamoDB.
+#   gap: GAP-07
 package cgep.gap07
 
 import rego.v1
@@ -54,10 +57,10 @@ intake_kms_permissions_are_scoped if {
 
 deny contains msg if {
 	not intake_permissions_are_scoped
-	msg := "GAP-07: Lambda data permissions must be limited to PutItem and PutObject on the workload resources."
+	msg := "HIPAA 164.312(a)(1) | GAP-07 | Lambda data permissions must be limited to PutItem and PutObject on the workload resources."
 }
 
 deny contains msg if {
 	not intake_kms_permissions_are_scoped
-	msg := "GAP-07: Lambda table-key decrypt permission must be limited to the intake CMK through DynamoDB."
+	msg := "HIPAA 164.312(a)(1) | GAP-07 | Lambda table-key decrypt permission must be limited to the intake CMK through DynamoDB."
 }

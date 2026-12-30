@@ -61,3 +61,11 @@ test_gap07_rejects_each_missing_required_resource if {
     count(denials) > 0
   }
 }
+
+test_gap07_all_deny_messages_cite_hipaa_control if {
+  denials := deny with input as {"planned_values": {"root_module": {"resources": []}}}
+  count(denials) == 2
+  every denial in denials {
+    contains(denial, "HIPAA 164.312(a)(1)")
+  }
+}

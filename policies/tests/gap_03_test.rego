@@ -50,3 +50,9 @@ test_gap03_rejects_missing_upload_bucket if {
   denials := deny with input as plan
   count(denials) == 1
 }
+
+test_gap03_deny_message_cites_hipaa_control if {
+  denials := deny with input as {"planned_values": {"root_module": {"resources": []}}}
+  some denial in denials
+  contains(denial, "HIPAA 164.312(e)(1)")
+}

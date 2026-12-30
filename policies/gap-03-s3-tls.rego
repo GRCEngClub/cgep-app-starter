@@ -4,6 +4,8 @@
 #   framework: HIPAA Security Rule
 #   controls:
 #     - "164.312(e)(1)"
+#   severity: high
+#   remediation: Add an S3 bucket policy denying non-TLS requests to the uploads bucket and its objects.
 #   gap: GAP-03
 package cgep.gap03
 
@@ -37,7 +39,7 @@ uploads_deny_insecure_transport if {
 
 deny contains msg if {
 	not uploads_deny_insecure_transport
-	msg := "GAP-03: the uploads bucket policy must deny all non-TLS bucket and object requests."
+	msg := "HIPAA 164.312(e)(1) | GAP-03 | The uploads bucket policy must deny all non-TLS bucket and object requests."
 }
 
 has_s3_wildcard_action(statement) if {

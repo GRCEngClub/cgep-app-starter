@@ -82,3 +82,9 @@ test_gap05_rejects_subnet_outside_starter_vpc if {
   denials := deny with input as plan
   count(denials) == 1
 }
+
+test_gap05_deny_message_cites_hipaa_control if {
+  denials := deny with input as {"planned_values": {"root_module": {"resources": []}}}
+  some denial in denials
+  contains(denial, "HIPAA 164.312(e)(1)")
+}

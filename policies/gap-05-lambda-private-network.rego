@@ -4,6 +4,8 @@
 #   framework: HIPAA Security Rule
 #   controls:
 #     - "164.312(e)(1)"
+#   severity: high
+#   remediation: Attach the intake Lambda to both private subnets, restrict egress to HTTPS, and configure S3 and DynamoDB gateway endpoints with private route associations.
 #   gap: GAP-05
 package cgep.gap05
 
@@ -68,5 +70,5 @@ private_routes_cover_subnets(subnet_ids) if {
 
 deny contains msg if {
 	not intake_lambda_is_private
-	msg := "GAP-05: intake Lambda must use both private subnets, restricted HTTPS egress, and S3/DynamoDB gateway endpoints."
+	msg := "HIPAA 164.312(e)(1) | GAP-05 | The intake Lambda must use both private subnets, restricted HTTPS egress, and S3/DynamoDB gateway endpoints."
 }

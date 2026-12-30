@@ -4,6 +4,8 @@
 #   framework: HIPAA Security Rule
 #   controls:
 #     - "164.312(a)(2)(iv)"
+#   severity: high
+#   remediation: Configure the uploads bucket with SSE-KMS using the rotating PHI customer-managed key.
 #   gap: GAP-01
 package cgep.gap01
 
@@ -36,5 +38,5 @@ uploads_use_customer_key if {
 
 deny contains msg if {
 	not uploads_use_customer_key
-	msg := "GAP-01: uploads must use SSE-KMS with the rotating PHI customer-managed key."
+	msg := "HIPAA 164.312(a)(2)(iv) | GAP-01 | Uploads must use SSE-KMS with the rotating PHI customer-managed key."
 }

@@ -40,5 +40,5 @@ protected if {
 
 deny contains msg if {
 	not protected
-	msg := "GAP-04 | 164.308(a)(7) | Enable versioning on uploads."
+	msg := "HIPAA 164.308(a)(7) | GAP-04 | Enable versioning on uploads."
 }
