@@ -142,6 +142,17 @@ locals {
         ]
       },
       {
+        Sid      = "DecryptOnlyTheCloudTrailBucketKey"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = [aws_kms_key.evidence.arn]
+        Condition = {
+          StringEquals = {
+            "kms:EncryptionContext:aws:s3:arn" = aws_s3_bucket.cloudtrail.arn
+          }
+        }
+      },
+      {
         Sid    = "ReadWorkloadCloudTrailConfiguration"
         Effect = "Allow"
         Action = [

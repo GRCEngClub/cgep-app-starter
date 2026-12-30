@@ -103,13 +103,36 @@ resource "aws_kms_key" "evidence" {
         Sid       = "AllowCloudTrailToEncryptThisTrail"
         Effect    = "Allow"
         Principal = { Service = "cloudtrail.amazonaws.com" }
-        Action    = ["kms:GenerateDataKey*", "kms:DescribeKey"]
+        Action    = ["kms:GenerateDataKey*"]
         Resource  = "*"
         Condition = {
           StringEquals = {
             "aws:SourceArn"                            = local.evidence_trail_arn
             "kms:EncryptionContext:aws:cloudtrail:arn" = local.evidence_trail_arn
-            "kms:CallerAccount"                        = local.account_id
+          }
+        }
+      },
+      {
+        Sid       = "AllowCloudTrailToDecryptBucketKey"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = ["kms:Decrypt"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = {
+            "aws:SourceArn" = local.evidence_trail_arn
+          }
+        }
+      },
+      {
+        Sid       = "AllowCloudTrailToDescribeKey"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = ["kms:DescribeKey"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = {
+            "aws:SourceArn" = local.evidence_trail_arn
           }
         }
       }
