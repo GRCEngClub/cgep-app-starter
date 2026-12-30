@@ -121,6 +121,7 @@ locals {
         Effect = "Allow"
         Action = [
           "lambda:GetFunction",
+          "lambda:GetFunctionCodeSigningConfig",
           "lambda:GetFunctionConfiguration",
           "lambda:GetPolicy",
           "lambda:ListTags",
