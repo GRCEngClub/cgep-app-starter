@@ -56,6 +56,8 @@ locals {
           "ec2:DescribeVpcs",
           "ec2:DescribeVpcEndpoints",
           "ec2:DescribeVpcAttribute",
+          "ec2:DescribePrefixLists",
+          "ec2:DescribeNetworkInterfaces",
         ]
         Resource = ["*"]
         Condition = {
@@ -130,6 +132,8 @@ locals {
         Effect = "Allow"
         Action = [
           "dynamodb:DescribeTable",
+          "dynamodb:DescribeContinuousBackups",
+          "dynamodb:DescribeTimeToLive",
           "dynamodb:ListTagsOfResource",
         ]
         Resource = ["arn:aws:dynamodb:${var.aws_region}:${local.account_id}:table/${local.name_prefix}-*"]
@@ -183,7 +187,7 @@ locals {
       {
         Sid      = "ListCloudTrails"
         Effect   = "Allow"
-        Action   = ["cloudtrail:ListTrails"]
+        Action   = ["cloudtrail:DescribeTrails", "cloudtrail:ListTrails"]
         Resource = ["*"]
       },
       {
