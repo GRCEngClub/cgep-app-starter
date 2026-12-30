@@ -69,6 +69,7 @@ locals {
         Effect = "Allow"
         Action = [
           "s3:GetBucketAcl",
+          "s3:GetAccelerateConfiguration",
           "s3:GetBucketCORS",
           "s3:GetBucketLocation",
           "s3:GetBucketPolicy",
