@@ -55,6 +55,7 @@ locals {
           "ec2:DescribeTags",
           "ec2:DescribeVpcs",
           "ec2:DescribeVpcEndpoints",
+          "ec2:DescribeVpcAttribute",
         ]
         Resource = ["*"]
         Condition = {
@@ -68,6 +69,7 @@ locals {
         Effect = "Allow"
         Action = [
           "s3:GetBucketAcl",
+          "s3:GetBucketCORS",
           "s3:GetBucketLocation",
           "s3:GetBucketPolicy",
           "s3:GetBucketPolicyStatus",
@@ -133,13 +135,23 @@ locals {
           "kms:DescribeKey",
           "kms:GetKeyPolicy",
           "kms:GetKeyRotationStatus",
-          "kms:ListAliases",
           "kms:ListResourceTags",
         ]
         Resource = [
           "arn:aws:kms:${var.aws_region}:${local.account_id}:alias/${local.name_prefix}-*",
           "arn:aws:kms:${var.aws_region}:${local.account_id}:key/*",
         ]
+      },
+      {
+        Sid      = "ListKmsAliasesInRegion"
+        Effect   = "Allow"
+        Action   = ["kms:ListAliases"]
+        Resource = ["*"]
+        Condition = {
+          StringEquals = {
+            "aws:RequestedRegion" = [var.aws_region]
+          }
+        }
       },
       {
         Sid      = "DecryptOnlyTheCloudTrailBucketKey"
