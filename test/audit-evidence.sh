@@ -28,9 +28,16 @@ latest_error=$(aws cloudtrail get-trail-status \
 [[ "$latest_error" == "None" || -z "$latest_error" ]]
 echo "PASS: CloudTrail reports logging enabled with no latest delivery error"
 
+log_bucket=$(aws cloudtrail get-trail \
+  --name "$TRAIL_NAME" --query 'Trail.S3BucketName' --output text)
+account_id=$(aws sts get-caller-identity --query Account --output text)
+log_prefix="AWSLogs/$account_id/CloudTrail/"
 log_key=$(aws s3api list-objects-v2 \
-  --bucket "$(aws cloudtrail get-trail --name "$TRAIL_NAME" --query 'Trail.S3BucketName' --output text)" \
-  --prefix "AWSLogs/" \
-  --query 'Contents[0].Key' --output text)
-[[ -n "$log_key" && "$log_key" != "None" ]]
+  --bucket "$log_bucket" \
+  --prefix "$log_prefix" \
+  --query 'Contents[?Size > `0`].Key | [0]' --output text)
+if [[ -z "$log_key" || "$log_key" == "None" ]]; then
+  echo "FAIL: no non-empty CloudTrail log object found under $log_prefix" >&2
+  exit 1
+fi
 echo "PASS: at least one CloudTrail log object was delivered"
