@@ -1,0 +1,643 @@
+name: GRC plan, policy, apply, sign, and upload
+
+on:
+  pull_request:
+    branches: [main]
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pull-request-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TF_IN_AUTOMATION: "true"
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_ACCESS_KEY_ID: offline
+      AWS_SECRET_ACCESS_KEY: offline
+      AWS_EC2_METADATA_DISABLED: "true"
+      TF_VAR_offline_plan: "true"
+      TF_VAR_github_repository: ${{ github.repository }}
+      TF_VAR_github_owner_id: "000000000000"
+      TF_VAR_github_repository_id: "000000000000"
+    steps:
+      - name: Checkout PR merge commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Prepare private PR evidence directory
+        env:
+          TF_PLAN: ${{ runner.temp }}/cgep-pr.tfplan
+          TF_PLAN_JSON: ${{ runner.temp }}/cgep-pr-plan.json
+          PR_TERRAFORM_DIR: ${{ runner.temp }}/pr-source/terraform
+          RUN_EVIDENCE: ${{ runner.temp }}/cgep-pr-evidence
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUN_EVIDENCE"
+          mkdir -p "$RUNNER_TEMP/pr-source"
+          git archive "$GITHUB_SHA" terraform | tar -x -C "$RUNNER_TEMP/pr-source"
+          rm "$PR_TERRAFORM_DIR/backend.tf"
+          printf '{"status":"unavailable"}\n' > "$RUN_EVIDENCE/plan-summary.json"
+          printf '{"status":"missing","tool_error":true,"check_count":0,"denials":[]}\n' \
+            > "$RUN_EVIDENCE/policy-results.json"
+          {
+            echo "TF_PLAN=$TF_PLAN"
+            echo "TF_PLAN_JSON=$TF_PLAN_JSON"
+            echo "PR_TERRAFORM_DIR=$PR_TERRAFORM_DIR"
+            echo "RUN_EVIDENCE=$RUN_EVIDENCE"
+          } >> "$GITHUB_ENV"
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Install Conftest
+        run: |
+          archive="$RUNNER_TEMP/conftest.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz \
+            --output "$archive"
+          echo 'c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  '"$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/conftest-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/conftest-bin"
+          echo "$RUNNER_TEMP/conftest-bin" >> "$GITHUB_PATH"
+
+      - name: "1. Plan"
+        id: plan
+        run: |
+          set -euo pipefail
+          terraform -chdir="$PR_TERRAFORM_DIR" fmt -check -recursive
+          terraform -chdir="$PR_TERRAFORM_DIR" init -input=false -lockfile=readonly
+          terraform -chdir="$PR_TERRAFORM_DIR" validate
+          terraform -chdir="$PR_TERRAFORM_DIR" plan -refresh=false -lock=false -input=false -out="$TF_PLAN"
+          terraform -chdir="$PR_TERRAFORM_DIR" show -json "$TF_PLAN" > "$TF_PLAN_JSON"
+          jq '
+            (.resource_changes // []) as $changes |
+            {
+              resource_change_count: ($changes | length),
+              create_count: ([$changes[] | select((.change.actions | index("create")) and ((.change.actions | index("delete")) | not))] | length),
+              update_count: ([$changes[] | select(.change.actions == ["update"])] | length),
+              delete_count: ([$changes[] | select(.change.actions == ["delete"])] | length),
+              replacement_count: ([$changes[] | select((.change.actions | index("create")) and (.change.actions | index("delete")))] | length)
+            }
+          ' "$TF_PLAN_JSON" > "$RUN_EVIDENCE/plan-summary.json"
+
+      - name: "2. Policy check"
+        id: policy
+        if: always()
+        run: |
+          set -euo pipefail
+          gate_passed=false
+          if [[ -s "$TF_PLAN_JSON" && -f scripts/policy-gate-report.sh ]]; then
+            if POLICY_GATE_MODE=offline_pr \
+              bash scripts/policy-gate-report.sh "$TF_PLAN_JSON" "$RUN_EVIDENCE" \
+              && jq -e '.status == "passed" and .check_count > 0 and .denied_count == 0' \
+                "$RUN_EVIDENCE/policy-results.json" >/dev/null; then
+              gate_passed=true
+            fi
+          else
+            printf '{"status":"failed","tool_error":true,"check_count":0,"denials":[]}\n' \
+              > "$RUN_EVIDENCE/policy-results.json"
+            echo "Offline plan or policy gate is missing; refusing to pass" >&2
+          fi
+          echo "gate_passed=$gate_passed" >> "$GITHUB_OUTPUT"
+          if [[ "$gate_passed" != true ]]; then
+            exit 1
+          fi
+
+      - name: "3. Apply"
+        id: apply
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: echo "Pull requests never apply Terraform."
+
+      - name: Record sanitized PR run evidence
+        id: pr_evidence
+        if: always()
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome || 'skipped' }}
+          POLICY_OUTCOME: ${{ steps.policy.outcome || 'skipped' }}
+          APPLY_OUTCOME: ${{ steps.apply.outcome || 'skipped' }}
+          POLICY_GATE_PASSED: ${{ steps.policy.outputs.gate_passed || 'false' }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_MERGE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg head_sha "$PR_HEAD_SHA" \
+            --arg merge_sha "$PR_MERGE_SHA" \
+            --arg head_ref "$PR_HEAD_REF" \
+            --arg event_name "$GITHUB_EVENT_NAME" \
+            --arg ref "$GITHUB_REF" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg pr_number "$PR_NUMBER" \
+            --arg plan_outcome "$PLAN_OUTCOME" \
+            --arg policy_outcome "$POLICY_OUTCOME" \
+            --arg gate_passed "$POLICY_GATE_PASSED" \
+            --arg terraform "$(terraform version -json 2>/dev/null | jq -r '.terraform_version // "unavailable"' 2>/dev/null || printf 'unavailable')" \
+            --arg conftest "$(conftest --version 2>/dev/null | head -n 1 || printf 'unavailable')" \
+            --arg jq_version "$(jq --version)" \
+            '{
+              repository: $repository,
+              head_sha: $head_sha,
+              merge_sha: $merge_sha,
+              head_ref: $head_ref,
+              event_name: $event_name,
+              ref: $ref,
+              run_id: $run_id,
+              run_attempt: $run_attempt,
+              pull_request_number: $pr_number,
+              outcomes: {
+                plan: $plan_outcome,
+                policy_check: $policy_outcome,
+                policy_gate_passed: ($gate_passed == "true"),
+                apply: "skipped"
+              },
+              tools: {
+                terraform: $terraform,
+                conftest: $conftest,
+                jq: $jq_version,
+                cosign: "not used in untrusted PR job",
+                aws_cli: "not used in untrusted PR job"
+              }
+            }' > "$RUN_EVIDENCE/pr-run.json"
+
+      - name: Preserve PR evidence artifact
+        id: evidence_artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pr-evidence-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cgep-pr-evidence/plan-summary.json
+            ${{ runner.temp }}/cgep-pr-evidence/policy-results.json
+            ${{ runner.temp }}/cgep-pr-evidence/pr-run.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Final PR decision
+        if: always()
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome || 'skipped' }}
+          POLICY_OUTCOME: ${{ steps.policy.outcome || 'skipped' }}
+          POLICY_GATE_PASSED: ${{ steps.policy.outputs.gate_passed || 'false' }}
+          APPLY_OUTCOME: ${{ steps.apply.outcome || 'skipped' }}
+          ARTIFACT_OUTCOME: ${{ steps.evidence_artifact.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for stage in "Plan:$PLAN_OUTCOME" "Policy check:$POLICY_OUTCOME" \
+            "Evidence artifact:$ARTIFACT_OUTCOME"; do
+            if [[ "${stage#*:}" != "success" ]]; then
+              echo "${stage%%:*} outcome was ${stage#*:}" >&2
+              failed=1
+            fi
+          done
+          if [[ "$POLICY_GATE_PASSED" != "true" ]]; then
+            echo "Policy gate did not pass" >&2
+            failed=1
+          fi
+          if [[ "$APPLY_OUTCOME" != "skipped" ]]; then
+            echo "Pull request Apply outcome was $APPLY_OUTCOME; expected skipped" >&2
+            failed=1
+          fi
+          exit "$failed"
+
+  trusted-main:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      VAULT: ${{ vars.VAULT || vars.EVIDENCE_BUCKET }}
+      TF_VAR_github_repository: ${{ github.repository }}
+      TF_VAR_github_owner_id: ${{ vars.OIDC_OWNER_ID }}
+      TF_VAR_github_repository_id: ${{ vars.OIDC_REPOSITORY_ID }}
+    steps:
+      - name: Checkout pushed main commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Prepare private evidence directory
+        env:
+          TF_PLAN: ${{ runner.temp }}/cgep.tfplan
+          TF_PLAN_JSON: ${{ runner.temp }}/cgep-plan.json
+          RUN_EVIDENCE: ${{ runner.temp }}/cgep-evidence
+        run: |
+          umask 077
+          mkdir -p "$RUN_EVIDENCE"
+          {
+            echo "TF_PLAN=$TF_PLAN"
+            echo "TF_PLAN_JSON=$TF_PLAN_JSON"
+            echo "RUN_EVIDENCE=$RUN_EVIDENCE"
+          } >> "$GITHUB_ENV"
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Install Conftest
+        run: |
+          archive="$RUNNER_TEMP/conftest.tar.gz"
+          curl --fail --location --silent --show-error \
+            https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz \
+            --output "$archive"
+          echo 'c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  '"$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/conftest-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/conftest-bin"
+          echo "$RUNNER_TEMP/conftest-bin" >> "$GITHUB_PATH"
+
+      - name: Install Cosign
+        id: install_cosign
+        if: always()
+        uses: sigstore/cosign-installer@3454372f43399081ed03b604cb2d021dabca52bb # v3.8.2
+        with:
+          cosign-release: v3.0.2
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@b47578312673ae6fa5b5096b330d9fbac3d116df # v4.2.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: "1. Plan"
+        id: plan
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${VAULT:?VAULT repository variable is required}"
+          terraform -chdir=terraform init -input=false -lockfile=readonly
+          terraform -chdir=terraform fmt -check -recursive
+          terraform -chdir=terraform validate
+          terraform -chdir=terraform plan -input=false -out="$TF_PLAN"
+          terraform -chdir=terraform show -json "$TF_PLAN" > "$TF_PLAN_JSON"
+          jq '
+            (.resource_changes // []) as $changes |
+            {
+              resource_change_count: ($changes | length),
+              create_count: ([$changes[] | select((.change.actions | index("create")) and ((.change.actions | index("delete")) | not))] | length),
+              update_count: ([$changes[] | select(.change.actions == ["update"])] | length),
+              delete_count: ([$changes[] | select(.change.actions == ["delete"])] | length),
+              replacement_count: ([$changes[] | select((.change.actions | index("create")) and (.change.actions | index("delete")))] | length)
+            }
+          ' "$TF_PLAN_JSON" > "$RUN_EVIDENCE/plan-summary.json"
+
+      - name: "2. Policy check"
+        id: policy
+        if: always()
+        run: |
+          set -euo pipefail
+          gate_passed=false
+          if [[ -s "$TF_PLAN_JSON" && -f scripts/policy-gate-report.sh ]]; then
+            if bash scripts/policy-gate-report.sh "$TF_PLAN_JSON" "$RUN_EVIDENCE" \
+              && jq -e '.status == "passed" and .check_count > 0 and .denied_count == 0' \
+                "$RUN_EVIDENCE/policy-results.json" >/dev/null; then
+              gate_passed=true
+            fi
+          else
+            mkdir -p "$RUN_EVIDENCE"
+            printf '{"status":"failed","tool_error":true,"check_count":0,"denials":[]}\n' \
+              > "$RUN_EVIDENCE/policy-results.json"
+            echo "Plan JSON or policy gate is missing; refusing to apply" >&2
+          fi
+          echo "gate_passed=$gate_passed" >> "$GITHUB_OUTPUT"
+          if [[ "$gate_passed" != true ]]; then
+            exit 1
+          fi
+
+      - name: "3. Apply"
+        id: apply
+        if: >-
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          success() &&
+          steps.plan.outcome == 'success' &&
+          steps.policy.outcome == 'success' &&
+          steps.policy.outputs.gate_passed == 'true'
+        working-directory: terraform
+        run: terraform apply -input=false "$TF_PLAN"
+
+      - name: Verify API after apply
+        id: api_verify
+        if: >-
+          success() &&
+          steps.apply.outcome == 'success' &&
+          steps.policy.outputs.gate_passed == 'true'
+        env:
+          TERRAFORM: terraform
+        run: bash test/intake.sh
+
+      - name: Capture sanitized configuration evidence
+        id: capture
+        if: >-
+          success() &&
+          steps.apply.outcome == 'success' &&
+          steps.policy.outputs.gate_passed == 'true'
+        env:
+          TERRAFORM: terraform
+        run: bash scripts/capture-evidence.sh "$RUN_EVIDENCE/configuration"
+
+      - name: "4. Sign"
+        id: sign
+        if: always()
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome || 'skipped' }}
+          POLICY_OUTCOME: ${{ steps.policy.outcome || 'skipped' }}
+          APPLY_OUTCOME: ${{ steps.apply.outcome || 'skipped' }}
+          API_VERIFY_OUTCOME: ${{ steps.api_verify.outcome || 'skipped' }}
+          CAPTURE_OUTCOME: ${{ steps.capture.outcome || 'skipped' }}
+          POLICY_GATE_PASSED: ${{ steps.policy.outputs.gate_passed || 'false' }}
+          COSIGN_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/grc-gate.yml@refs/heads/main
+          COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: bash scripts/sign-run-evidence.sh "$RUN_EVIDENCE" "$RUN_EVIDENCE/evidence.tar.gz"
+
+      - name: Configure AWS credentials for main evidence writer
+        if: always()
+        uses: aws-actions/configure-aws-credentials@b47578312673ae6fa5b5096b330d9fbac3d116df # v4.2.1
+        with:
+          role-to-assume: ${{ vars.AWS_EVIDENCE_MAIN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: "5. Upload"
+        id: upload
+        if: always()
+        env:
+          SIGN_OUTCOME: ${{ steps.sign.outcome || 'skipped' }}
+        run: bash scripts/upload-run-evidence.sh "$RUN_EVIDENCE"
+
+      - name: Final decision
+        if: always()
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome || 'skipped' }}
+          POLICY_OUTCOME: ${{ steps.policy.outcome || 'skipped' }}
+          POLICY_GATE_PASSED: ${{ steps.policy.outputs.gate_passed || 'false' }}
+          APPLY_OUTCOME: ${{ steps.apply.outcome || 'skipped' }}
+          API_VERIFY_OUTCOME: ${{ steps.api_verify.outcome || 'skipped' }}
+          CAPTURE_OUTCOME: ${{ steps.capture.outcome || 'skipped' }}
+          COSIGN_INSTALL_OUTCOME: ${{ steps.install_cosign.outcome || 'skipped' }}
+          SIGN_OUTCOME: ${{ steps.sign.outcome || 'skipped' }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+          failed=0
+          check_outcome() {
+            local stage="$1"
+            local outcome="$2"
+            if [[ "$outcome" != "success" ]]; then
+              echo "$stage outcome was $outcome" >&2
+              return 1
+            fi
+          }
+          check_outcome Plan "$PLAN_OUTCOME" || failed=1
+          check_outcome "Policy check" "$POLICY_OUTCOME" || failed=1
+          check_outcome Apply "$APPLY_OUTCOME" || failed=1
+          check_outcome "API verification" "$API_VERIFY_OUTCOME" || failed=1
+          check_outcome "Evidence capture" "$CAPTURE_OUTCOME" || failed=1
+          check_outcome "Cosign installation" "$COSIGN_INSTALL_OUTCOME" || failed=1
+          check_outcome Sign "$SIGN_OUTCOME" || failed=1
+          check_outcome Upload "$UPLOAD_OUTCOME" || failed=1
+          if [[ "$POLICY_GATE_PASSED" != "true" ]]; then
+            echo "Policy gate did not pass" >&2
+            failed=1
+          fi
+          exit "$failed"
+
+  pr-evidence-collector:
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: pr-evidence
+    concurrency:
+      group: pr-evidence-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: true
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      statuses: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      VAULT: ${{ vars.VAULT || vars.EVIDENCE_BUCKET }}
+      EVIDENCE_CHANNEL: pr
+      SOURCE_REPOSITORY: ${{ github.repository }}
+      SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      SOURCE_PR_NUMBER: ${{ github.event.pull_request.number }}
+      SOURCE_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+    steps:
+      - name: Checkout trusted default-branch collector
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+
+      - name: Mark PR evidence check pending
+        id: mark_pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/pr-evidence-status.sh pending "Evidence signing and upload in progress"
+
+      - name: Prepare private collector directories
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/cgep-pr-artifact
+          RUN_EVIDENCE: ${{ runner.temp }}/cgep-collected-pr-evidence
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUN_EVIDENCE"
+          {
+            echo "ARTIFACT_DIR=$ARTIFACT_DIR"
+            echo "RUN_EVIDENCE=$RUN_EVIDENCE"
+          } >> "$GITHUB_ENV"
+
+      - name: Find completed source PR run
+        id: source_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          response="$RUNNER_TEMP/pr-workflow-runs.json"
+          endpoint="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/grc-gate.yml/runs"
+          for attempt in $(seq 1 60); do
+            curl --fail --silent --show-error \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header "Accept: application/vnd.github+json" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              --get \
+              --data-urlencode "event=pull_request" \
+              --data-urlencode "per_page=100" \
+              "$endpoint" > "$response"
+            source_run="$(jq -ce \
+              --arg head_sha "$PR_HEAD_SHA" \
+              --arg pr_number "$PR_NUMBER" '
+                [
+                  .workflow_runs[] |
+                  select(.event == "pull_request" and
+                    any(.pull_requests[]?;
+                      (.number | tostring) == $pr_number and .head.sha == $head_sha))
+                ] |
+                sort_by(.created_at, .run_attempt) |
+                last // empty
+              ' "$response" 2>/dev/null)" || source_run=""
+            if [[ -n "$source_run" && "$(jq -r '.status' <<<"$source_run")" == "completed" ]]; then
+              {
+                echo "run_id=$(jq -r '.id' <<<"$source_run")"
+                echo "run_attempt=$(jq -r '.run_attempt' <<<"$source_run")"
+                echo "run_conclusion=$(jq -r '.conclusion // "unknown"' <<<"$source_run")"
+                echo "merge_sha=$(jq -r '.head_sha' <<<"$source_run")"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$attempt" -lt 60 ]]; then
+              sleep 10
+            fi
+          done
+          echo "No completed GRC pull-request run found for PR $PR_NUMBER at $PR_HEAD_SHA" >&2
+          exit 1
+
+      - name: Download source-run evidence artifact
+        id: download_artifact
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: pr-evidence-${{ steps.source_run.outputs.run_attempt }}
+          run-id: ${{ steps.source_run.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/cgep-pr-artifact
+
+      - name: Sanitize PR evidence
+        id: sanitize
+        if: always()
+        env:
+          SOURCE_REPOSITORY: ${{ env.SOURCE_REPOSITORY }}
+          SOURCE_RUN_ID: ${{ steps.source_run.outputs.run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ steps.source_run.outputs.run_attempt }}
+          SOURCE_RUN_CONCLUSION: ${{ steps.source_run.outputs.run_conclusion }}
+          SOURCE_HEAD_SHA: ${{ env.SOURCE_HEAD_SHA }}
+          SOURCE_MERGE_SHA: ${{ steps.source_run.outputs.merge_sha }}
+          SOURCE_PR_NUMBER: ${{ env.SOURCE_PR_NUMBER }}
+          JQ_VERSION: jq
+        run: bash scripts/collect-pr-evidence.sh "$ARTIFACT_DIR" "$RUN_EVIDENCE"
+
+      - name: Install Cosign
+        id: install_cosign
+        if: always()
+        uses: sigstore/cosign-installer@3454372f43399081ed03b604cb2d021dabca52bb # v3.8.2
+        with:
+          cosign-release: v3.0.2
+
+      - name: "4. Sign"
+        id: sign
+        if: always()
+        env:
+          PLAN_OUTCOME: ${{ steps.sanitize.outcome || 'failure' }}
+          POLICY_OUTCOME: ${{ steps.sanitize.outcome || 'failure' }}
+          APPLY_OUTCOME: skipped
+          API_VERIFY_OUTCOME: skipped
+          CAPTURE_OUTCOME: skipped
+          POLICY_GATE_PASSED: "false"
+          EVIDENCE_REPOSITORY: ${{ env.SOURCE_REPOSITORY }}
+          EVIDENCE_COMMIT_SHA: ${{ env.SOURCE_HEAD_SHA }}
+          EVIDENCE_EVENT_NAME: pull_request
+          EVIDENCE_REF: refs/pull/${{ env.SOURCE_PR_NUMBER }}/merge
+          EVIDENCE_RUN_ID: ${{ steps.source_run.outputs.run_id }}
+          EVIDENCE_RUN_ATTEMPT: ${{ steps.source_run.outputs.run_attempt }}
+          COLLECTOR_RUN_ID: ${{ github.run_id }}
+          COLLECTOR_RUN_ATTEMPT: ${{ github.run_attempt }}
+          COSIGN_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/grc-gate.yml@refs/heads/main
+          COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          PLAN_OUTCOME="$(jq -r '.outcomes.plan' "$RUN_EVIDENCE/pr-run.json")"
+          POLICY_OUTCOME="$(jq -r '.outcomes.policy_check' "$RUN_EVIDENCE/pr-run.json")"
+          POLICY_GATE_PASSED="$(jq -r '.outcomes.policy_gate_passed' "$RUN_EVIDENCE/pr-run.json")"
+          export PLAN_OUTCOME POLICY_OUTCOME POLICY_GATE_PASSED
+          bash scripts/sign-run-evidence.sh "$RUN_EVIDENCE" "$RUN_EVIDENCE/evidence.tar.gz"
+
+      - name: Configure AWS credentials for PR evidence writer
+        id: aws_evidence
+        if: always()
+        uses: aws-actions/configure-aws-credentials@b47578312673ae6fa5b5096b330d9fbac3d116df # v4.2.1
+        with:
+          role-to-assume: ${{ vars.AWS_EVIDENCE_PR_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: "5. Upload"
+        id: upload
+        if: always()
+        env:
+          SIGN_OUTCOME: ${{ steps.sign.outcome || 'skipped' }}
+          SOURCE_EVENT_NAME: pull_request
+          SOURCE_COMMIT_SHA: ${{ env.SOURCE_HEAD_SHA }}
+          SOURCE_RUN_ID: ${{ steps.source_run.outputs.run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ steps.source_run.outputs.run_attempt }}
+        run: bash scripts/upload-run-evidence.sh "$RUN_EVIDENCE"
+
+      - name: Final collector decision
+        id: collector_decision
+        if: always()
+        env:
+          PENDING_STATUS_OUTCOME: ${{ steps.mark_pending.outcome || 'skipped' }}
+          SOURCE_RUN_LOOKUP_OUTCOME: ${{ steps.source_run.outcome || 'skipped' }}
+          DOWNLOAD_OUTCOME: ${{ steps.download_artifact.outcome || 'skipped' }}
+          ARTIFACT_VALID: ${{ steps.sanitize.outputs.artifact_valid || 'false' }}
+          COSIGN_INSTALL_OUTCOME: ${{ steps.install_cosign.outcome || 'skipped' }}
+          SIGN_OUTCOME: ${{ steps.sign.outcome || 'skipped' }}
+          AWS_CREDENTIALS_OUTCOME: ${{ steps.aws_evidence.outcome || 'skipped' }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for stage in "Pending evidence status:$PENDING_STATUS_OUTCOME" \
+            "Source run lookup:$SOURCE_RUN_LOOKUP_OUTCOME" \
+            "Artifact download:$DOWNLOAD_OUTCOME" "Cosign installation:$COSIGN_INSTALL_OUTCOME" \
+            "Sign:$SIGN_OUTCOME" "AWS evidence credentials:$AWS_CREDENTIALS_OUTCOME" "Upload:$UPLOAD_OUTCOME"; do
+            if [[ "${stage#*:}" != "success" ]]; then
+              echo "${stage%%:*} outcome was ${stage#*:}" >&2
+              failed=1
+            fi
+          done
+          if [[ "$ARTIFACT_VALID" != "true" ]]; then
+            echo "Source PR evidence artifact was missing or invalid" >&2
+            failed=1
+          fi
+          exit "$failed"
+
+      - name: Publish required PR evidence status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          COLLECTOR_DECISION_OUTCOME: ${{ steps.collector_decision.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+          state=failure
+          description="Evidence signing or upload failed"
+          if [[ "$COLLECTOR_DECISION_OUTCOME" == "success" ]]; then
+            state=success
+            description="Evidence signed and uploaded"
+          fi
+          bash scripts/pr-evidence-status.sh "$state" "$description"

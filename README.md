@@ -56,25 +56,15 @@ A starter mapping is in [FRAMEWORKS.md](FRAMEWORKS.md). It is not the only valid
 ## Cost
 
 Roughly $0 if destroyed within an hour. Lambda + API Gateway + DynamoDB + S3 are all pay-per-use, and an empty deployment generates no traffic. CloudTrail (which you add) costs cents.
+# CGE-P Capstone — Acme Health Intake API
 
-## Layout
+This fork preserves the patient-intake workload and adds a HIPAA-mapped Terraform baseline, six Rego guardrails, GitHub OIDC trust, signed evidence capture, and OSCAL artifacts. Infrastructure is **configured in source, not claimed deployed**; consult [WRITEUP.md](WRITEUP.md) for gap status, residual risks, and live-evidence steps.
 
-```
-cgep-app-starter/
-├── README.md            # this file
-├── WORKLOAD.md          # what the API does
-├── GAPS.md              # the named flaws your policies must catch
-├── FRAMEWORKS.md        # HIPAA / SOC 2 / CMMC mapping primer
-├── Makefile             # make deploy | test | destroy
-├── terraform/
-│   ├── main.tf
-│   ├── variables.tf
-│   ├── outputs.tf
-│   └── lambda/handler.py
-└── test/
-    └── intake.sh
-```
+## Grader verification
 
-## License
+1. **Terraform:** Run `terraform -chdir=terraform fmt -check -recursive`. The workflow's successful **Plan** step also runs `init`, `validate`, and a credentialless offline plan.
 
-MIT. Fork freely. Submissions remain learners' own work.
+2. **Policies:** Run `make policy-test`. It tests all six implemented policies with unit tests, a compliant fixture, and regression cases. In PRs, only GAP-04 is evaluated against the offline Terraform plan; the other policies are tested against fixtures. For a reviewed saved plan, export its JSON and run `make policy-test PLAN_JSON=terraform/plan.json`.
+3. **OSCAL:** Follow the traceability chain through the [HIPAA crosswalk](oscal/catalogs/hipaa-security-rule.json), [profile](oscal/profiles/cge-p-minimum.json), and [component](oscal/components/acme-health-intake.json). The crosswalk is project-maintained, not an official HIPAA catalog; see [WRITEUP.md](WRITEUP.md) for validation status.
+4. **Workflow and PRs:** Review [grc-gate.yml](.github/workflows/grc-gate.yml). Confirm `pull-request-check` passed and `pr-evidence-collector` actually ran and passed; a skipped or neutral collector is not evidence. Require both checks on `main`. Confirm the repo history contains a merged green PR and a separate PR blocked specifically by GAP-04.
+5. **Live evidence:** After an approved deployment, use `scripts/capture-evidence.sh` and `scripts/verify-evidence.sh`. Check the Actions run summary for the prefix and receipt version, then verify the signed bundle in S3. Never upload Terraform state, raw plans, credentials, or patient data. Current implementation and live-verification gaps are documented in [WRITEUP.md](WRITEUP.md).

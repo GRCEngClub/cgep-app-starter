@@ -1,0 +1,61 @@
+{
+  "component-definition": {
+    "uuid": "13c90b58-76ed-4553-a36f-62f69bd2c166",
+    "metadata": {
+      "title": "Acme Health Patient Intake API — CGE-P Component",
+      "last-modified": "2026-12-29T00:00:00Z",
+      "version": "1.0.0",
+      "oscal-version": "1.1.2",
+      "remarks": "HIPAA Security Rule crosswalk for the Terraform-controlled patient-intake workload. Source configuration is present; live deployment and evidence remain pending as described in WRITEUP.md."
+    },
+    "components": [
+      {
+        "uuid": "dd96469d-7867-4f3e-b317-0271ac2697c3",
+        "type": "software",
+        "title": "Acme Health Patient Intake Workload",
+        "description": "AWS API Gateway, Lambda, DynamoDB, S3, KMS, VPC, CloudTrail, and evidence-vault resources governed by this repository.",
+        "props": [
+          {"name": "framework", "value": "HIPAA Security Rule"},
+          {"name": "implementation-status", "value": "configured-in-source; live-verification-pending"}
+        ],
+        "control-implementations": [
+          {
+            "uuid": "f7803eab-3a93-4600-998c-2bab2734d230",
+            "source": "../catalogs/hipaa-security-rule.json",
+            "description": "Selected technical safeguards implemented by Terraform and enforced by Rego plan policies.",
+            "implemented-requirements": [
+              {
+                "uuid": "dc5da4d4-1034-4598-a3ad-5f6c2bf06bf6",
+                "control-id": "hipaa-164-312-a-2-iv",
+                "props": [{"name": "gaps", "value": "GAP-01,GAP-02"}, {"name": "status", "value": "configured; live evidence pending"}],
+                "description": "The uploads bucket and intake table reference a customer-managed KMS key with rotation enabled. Policies gap-01-s3-kms.rego and gap-02-dynamodb-kms.rego check the planned configuration.",
+                "statements": [{"statement-id": "hipaa-164-312-a-2-iv_smt", "uuid": "4e8daf3c-1506-45f2-8f76-9ed48a5fc039", "description": "SSE-KMS and DynamoDB server-side encryption use the workload customer-managed key. Confirm the applied key configuration and successful test writes before claiming operational effectiveness."}]
+              },
+              {
+                "uuid": "e55e8b3c-088e-4323-8942-3617fc955501",
+                "control-id": "hipaa-164-312-e-1",
+                "props": [{"name": "gaps", "value": "GAP-03,GAP-05"}, {"name": "status", "value": "configured; live evidence pending"}],
+                "description": "The uploads bucket denies insecure transport. The intake Lambda uses private subnets, closed ingress, restricted HTTPS egress, and S3/DynamoDB gateway endpoints. Policies gap-03-s3-tls.rego and gap-05-lambda-private-network.rego check the planned controls.",
+                "statements": [{"statement-id": "hipaa-164-312-e-1_smt", "uuid": "1e4cfc62-e173-4e28-bd48-ea2a3eb0dbf9", "description": "TLS-only bucket access and private workload routing are configured in Terraform. Verify the applied bucket policy, Lambda VPC attachment, endpoint routes, and end-to-end writes."}]
+              },
+              {
+                "uuid": "f668981c-c07c-4c35-8501-696646f5906b",
+                "control-id": "hipaa-164-308-a-7",
+                "props": [{"name": "gaps", "value": "GAP-04"}, {"name": "status", "value": "configured; recovery exercise pending"}],
+                "description": "S3 uploads versioning is explicitly enabled and checked by policies/gap-04-s3-versioning.rego. Versioning is a recovery aid, not a complete tested backup strategy.",
+                "statements": [{"statement-id": "hipaa-164-308-a-7_smt", "uuid": "44b77a80-b48d-4847-b955-4879bbdc0433", "description": "Versioning is configured. Perform and retain a version restore exercise before asserting recovery effectiveness."}]
+              },
+              {
+                "uuid": "89d217c2-b172-4939-ae18-751cb50191ad",
+                "control-id": "hipaa-164-312-a-1",
+                "props": [{"name": "gaps", "value": "GAP-07"}, {"name": "status", "value": "configured; live evidence pending"}],
+                "description": "The Lambda inline policy is restricted to DynamoDB PutItem and S3 PutObject on workload resources. A separate KMS policy permits only table-scoped kms:Decrypt through DynamoDB. Both are checked by policies/gap-07-least-privilege.rego.",
+                "statements": [{"statement-id": "hipaa-164-312-a-1_smt", "uuid": "a49ef982-d1dc-4880-9e13-3cf620b3895e", "description": "Least-privilege data actions are defined. Inspect the applied IAM policy and validate successful intended writes and denied unintended access."}]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

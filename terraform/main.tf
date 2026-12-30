@@ -16,7 +16,11 @@ terraform {
 }
 
 provider "aws" {
-  region = var.aws_region
+  region                      = var.aws_region
+  skip_credentials_validation = var.offline_plan
+  skip_metadata_api_check     = var.offline_plan
+  skip_region_validation      = var.offline_plan
+  skip_requesting_account_id  = var.offline_plan
 
   default_tags {
     tags = {
@@ -33,8 +37,10 @@ resource "random_id" "suffix" {
 }
 
 locals {
-  name_prefix = "acme-health-intake"
-  suffix      = random_id.suffix.hex
+  name_prefix        = "acme-health-intake"
+  suffix             = random_id.suffix.hex
+  account_id         = var.offline_plan ? var.offline_account_id : data.aws_caller_identity.current[0].account_id
+  availability_zones = var.offline_plan ? var.offline_availability_zones : data.aws_availability_zones.available[0].names
 }
 
 ######################################################################
@@ -43,6 +49,7 @@ locals {
 ######################################################################
 
 data "aws_availability_zones" "available" {
+  count = var.offline_plan ? 0 : 1
   state = "available"
 }
 
@@ -58,7 +65,7 @@ resource "aws_subnet" "public" {
   count                   = 2
   vpc_id                  = aws_vpc.main.id
   cidr_block              = "10.42.${count.index}.0/24"
-  availability_zone       = data.aws_availability_zones.available.names[count.index]
+  availability_zone       = local.availability_zones[count.index]
   map_public_ip_on_launch = true
 
   tags = { Name = "${local.name_prefix}-public-${count.index}" }
@@ -68,7 +75,7 @@ resource "aws_subnet" "private" {
   count             = 2
   vpc_id            = aws_vpc.main.id
   cidr_block        = "10.42.${count.index + 10}.0/24"
-  availability_zone = data.aws_availability_zones.available.names[count.index]
+  availability_zone = local.availability_zones[count.index]
 
   tags = { Name = "${local.name_prefix}-private-${count.index}" }
 }
@@ -97,8 +104,7 @@ resource "aws_route_table_association" "public" {
 }
 
 ######################################################################
-# DynamoDB — submissions table.
-# GAP-02: encryption uses AWS-owned default, not a CMK you control.
+# DynamoDB — submissions table encrypted with the workload customer key.
 ######################################################################
 
 resource "aws_dynamodb_table" "intake" {
@@ -111,36 +117,24 @@ resource "aws_dynamodb_table" "intake" {
     type = "S"
   }
 
-  # No server_side_encryption block. Defaults to AWS-owned key.
-  # GAP-02: capstone learner expected to add this with a customer-owned key.
+  server_side_encryption {
+    enabled     = true
+    kms_key_arn = aws_kms_key.phi.arn
+  }
 }
 
 ######################################################################
-# S3 — uploads bucket.
-# GAP-01: relies on AWS-managed SSE-S3 (default since 2023) instead of
-#         SSE-KMS with a customer CMK. PHI keys are not under customer
-#         custody.
-# GAP-03: no bucket policy denying non-TLS requests
-#         (aws:SecureTransport).
-# GAP-04: no versioning. PHI overwrites are unrecoverable.
-#
-# Note: AWS now defaults new buckets to SSE-S3 + full public access block.
-# The "gaps" here are real residual gaps once those defaults are in place.
+# S3 — uploads bucket; encryption, TLS, versioning and public-access
+# controls are attached in hardening.tf.
 ######################################################################
 
 resource "aws_s3_bucket" "uploads" {
   bucket = "${local.name_prefix}-uploads-${local.suffix}"
 }
 
-# (Intentionally omitted: SSE-KMS encryption with a customer CMK,
-#  bucket policy enforcing aws:SecureTransport, versioning, lifecycle.
-#  These are the gaps the learner closes.)
-
 ######################################################################
-# Lambda — the intake handler.
-# GAP-05: not deployed inside the VPC.
-# GAP-06: no reserved concurrency, no DLQ, no X-Ray.
-# GAP-07: IAM role has dynamodb:* and s3:* on the resources (over-broad).
+# Lambda — the intake handler runs in the private subnets. GAP-06
+# concurrency, failure-routing and tracing controls remain deferred.
 ######################################################################
 
 data "archive_file" "handler" {
@@ -167,7 +161,12 @@ resource "aws_iam_role_policy_attachment" "lambda_basic" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
-# GAP-07: deliberately broad permissions on the workload data stores.
+resource "aws_iam_role_policy_attachment" "lambda_vpc" {
+  role       = aws_iam_role.lambda.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+}
+
+# Least-privilege data access for intake writes.
 resource "aws_iam_role_policy" "lambda_inline" {
   name = "intake-data-access"
   role = aws_iam_role.lambda.id
@@ -177,15 +176,37 @@ resource "aws_iam_role_policy" "lambda_inline" {
     Statement = [
       {
         Effect   = "Allow"
-        Action   = "dynamodb:*"
+        Action   = ["dynamodb:PutItem"]
         Resource = aws_dynamodb_table.intake.arn
       },
       {
         Effect   = "Allow"
-        Action   = "s3:*"
-        Resource = ["${aws_s3_bucket.uploads.arn}", "${aws_s3_bucket.uploads.arn}/*"]
+        Action   = ["s3:PutObject"]
+        Resource = "${aws_s3_bucket.uploads.arn}/uploads/*"
       }
     ]
+  })
+}
+
+# DynamoDB decrypts its table key on behalf of the caller. Keep this narrowly
+# scoped KMS permission separate from the table/object write policy above.
+resource "aws_iam_role_policy" "lambda_kms" {
+  name = "intake-table-kms-decrypt"
+  role = aws_iam_role.lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["kms:Decrypt"]
+      Resource = aws_kms_key.phi.arn
+      Condition = {
+        StringEquals = {
+          "kms:ViaService"                               = "dynamodb.${var.aws_region}.amazonaws.com"
+          "kms:EncryptionContext:aws:dynamodb:tableName" = aws_dynamodb_table.intake.name
+        }
+      }
+    }]
   })
 }
 
@@ -205,8 +226,10 @@ resource "aws_lambda_function" "intake" {
     }
   }
 
-  # GAP-05: no vpc_config block. Learner expected to add one referencing
-  # aws_subnet.private[*] and a hardened security group.
+  vpc_config {
+    subnet_ids         = aws_subnet.private[*].id
+    security_group_ids = [aws_security_group.lambda.id]
+  }
 }
 
 ######################################################################

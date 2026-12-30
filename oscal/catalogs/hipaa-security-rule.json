@@ -1,0 +1,38 @@
+{
+  "catalog": {
+    "uuid": "7dca8043-f2ef-4c7f-9e0c-e12cc18f71d8",
+    "metadata": {
+      "title": "CGE-P HIPAA Security Rule Control Crosswalk",
+      "last-modified": "2026-12-29T00:00:00Z",
+      "version": "1.0.0",
+      "oscal-version": "1.1.2",
+      "remarks": "Project-maintained crosswalk of selected HIPAA Security Rule provisions. This is not an official OSCAL catalog and does not determine compliance."
+    },
+    "controls": [
+      {
+        "id": "hipaa-164-312-a-2-iv",
+        "title": "Encryption and decryption",
+        "props": [{"name": "citation", "value": "45 CFR 164.312(a)(2)(iv)"}],
+        "parts": [{"name": "statement", "prose": "Implement a mechanism to encrypt and decrypt electronic protected health information where required by the risk analysis and security program."}]
+      },
+      {
+        "id": "hipaa-164-312-e-1",
+        "title": "Transmission security",
+        "props": [{"name": "citation", "value": "45 CFR 164.312(e)(1)"}],
+        "parts": [{"name": "statement", "prose": "Implement technical security measures to guard against unauthorized access to electronic protected health information transmitted over an electronic communications network."}]
+      },
+      {
+        "id": "hipaa-164-308-a-7",
+        "title": "Contingency plan",
+        "props": [{"name": "citation", "value": "45 CFR 164.308(a)(7)"}],
+        "parts": [{"name": "statement", "prose": "Establish and implement policies and procedures for responding to an emergency or other occurrence that damages systems containing electronic protected health information, including backup and recovery processes."}]
+      },
+      {
+        "id": "hipaa-164-312-a-1",
+        "title": "Access control",
+        "props": [{"name": "citation", "value": "45 CFR 164.312(a)(1)"}],
+        "parts": [{"name": "statement", "prose": "Implement technical policies and procedures for electronic information systems that maintain electronic protected health information to allow access only to authorized persons or software programs."}]
+      }
+    ]
+  }
+}

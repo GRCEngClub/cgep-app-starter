@@ -1,0 +1,20 @@
+{
+  "profile": {
+    "uuid": "2c11726a-a58e-4e31-bdb9-6d3db32f0e2b",
+    "metadata": {
+      "title": "CGE-P HIPAA Minimum Profile",
+      "last-modified": "2026-12-29T00:00:00Z",
+      "version": "1.0.0",
+      "oscal-version": "1.1.2",
+      "remarks": "Selected baseline controls for the Acme Health capstone; this profile is not a compliance determination."
+    },
+    "imports": [
+      {
+        "href": "../catalogs/hipaa-security-rule.json",
+        "include-controls": [
+          {"with-ids": ["hipaa-164-312-a-2-iv", "hipaa-164-312-e-1", "hipaa-164-308-a-7", "hipaa-164-312-a-1"]}
+        ]
+      }
+    ]
+  }
+}

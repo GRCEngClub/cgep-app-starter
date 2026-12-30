@@ -1,17 +1,17 @@
 # Terraform
 .terraform/
-.terraform.lock.hcl
-*.tfstate
-*.tfstate.*
+*.tfstate*
 *.tfvars
 !terraform.tfvars.example
 tfplan
 *.tfplan
+plan.json
 crash.log
 
-# Lambda build
-terraform/lambda/handler.zip
-
-# Local
+# Local artifacts and secrets
+*.zip
 evidence/
+.trestle-work/
+.env
+
 .DS_Store
