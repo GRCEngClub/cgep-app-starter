@@ -273,7 +273,7 @@ jobs:
         if: always()
         uses: sigstore/cosign-installer@3454372f43399081ed03b604cb2d021dabca52bb # v3.8.2
         with:
-          cosign-release: v3.0.2
+          cosign-release: v2.4.3
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@b47578312673ae6fa5b5096b330d9fbac3d116df # v4.2.1
@@ -547,7 +547,7 @@ jobs:
         if: always()
         uses: sigstore/cosign-installer@3454372f43399081ed03b604cb2d021dabca52bb # v3.8.2
         with:
-          cosign-release: v3.0.2
+          cosign-release: v2.4.3
 
       - name: "4. Sign"
         id: sign
