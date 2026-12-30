@@ -89,7 +89,7 @@ Review the targeted plan before applying. These roles depend on the evidence buc
 
 This repository does not attach workload or backend permissions to the deployment role. A separately reviewed, least-privilege policy is still needed for the Terraform backend/state lock and deployment actions. I have not given that role to PR jobs. The two evidence writers can only write to their assigned S3 prefixes and have narrowly scoped KMS data-key access. Only the collector gets OIDC permission for `pull_request_target`, and it runs trusted `main` code inside the protected `pr-evidence` environment—not code from the PR.
 
-`oscal/components/acme-health-intake.json` cites four implemented requirements from the project's HIPAA crosswalk and traces them to GAP-01/02/03/04/05/07 and their policies. `oscal/profiles/cge-p-minimum.json` selects those controls. The status properties distinguish what is configured in source from what has been verified live. This is a project-maintained crosswalk, not an official HIPAA OSCAL catalog, and the component is not a compliance attestation.
+`oscal/components/acme-health-intake.json` cites four implemented requirements from the project's HIPAA crosswalk and traces them to GAP-01/02/03/04/05/07 and their policies. `oscal/profiles/cge-p-minimum.json` selects those controls. The status properties distinguish what is configured in source from what has been verified live. I validated the component with Trestle 3.11.0 in a temporary Trestle workspace, and it passed model validation. This is a project-maintained crosswalk, not an official HIPAA OSCAL catalog, and the component is not a compliance attestation.
 
 ## Verification and evidence handling
 
