@@ -124,6 +124,7 @@ locals {
           "lambda:GetFunctionConfiguration",
           "lambda:GetPolicy",
           "lambda:ListTags",
+          "lambda:ListVersionsByFunction",
         ]
         Resource = ["arn:aws:lambda:${var.aws_region}:${local.account_id}:function:${local.name_prefix}-*"]
       },
@@ -181,6 +182,7 @@ locals {
           "cloudtrail:GetEventSelectors",
           "cloudtrail:GetTrail",
           "cloudtrail:GetTrailStatus",
+          "cloudtrail:ListTags",
         ]
         Resource = ["arn:aws:cloudtrail:${var.aws_region}:${local.account_id}:trail/${local.name_prefix}-*"]
       },
