@@ -83,12 +83,3 @@ The component at `oscal/components/acme-health-intake.json` cites four implement
 ## Explicit residual risks
 
 This repository does not implement a HIPAA compliance program or prove that the configured resources have been deployed. Live account/Region settings, KMS key custody/recovery/rotation, object-version restoration, endpoint routing, CloudTrail delivery, and end-to-end writes still need verification. The 60-day GOVERNANCE mode permits a privileged root principal to bypass retention; COMPLIANCE mode would prevent early deletion but was not selected for this sandbox. Retention does not protect data if its KMS key is unavailable. The API route remains unauthenticated (`authorization_type = "NONE"`) and publicly reachable over HTTPS; TLS protects transport but does not provide caller identity or authorization. Gaps 06 and 08 remain open, including synchronous API Gateway failures that a Lambda asynchronous DLQ would not capture. Management-event CloudTrail does not capture each patient record/object access. Versioning alone is not a tested backup/restore strategy, and the CloudTrail log bucket has no lifecycle/retention policy in this change.
-
-# Capstone Assessment
-
-**Organization:** Acme Health  
-**Environment:** AWS  
-**Prepared by:** Taylor Newman  
-**Department:** GRC Engineering  
-
----
