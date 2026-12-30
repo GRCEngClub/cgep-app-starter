@@ -8,6 +8,15 @@ I chose HIPAA as the main framework because this patient-intake workload stores 
 
 ## Design decisions and prioritization
 
+My main design choices are:
+
+- **Primary framework: HIPAA Security Rule.** The intake workload handles PHI, so I mapped the safeguards I implemented to selected HIPAA Security Rule provisions. This is a risk-reduction project, not a claim of HIPAA compliance.
+- **AWS Region: `us-east-1`.** Keeping the workload and evidence infrastructure in one Region reduces setup and operational complexity for this capstone.
+- **Object Lock: 60-day GOVERNANCE mode.** It protects evidence from routine deletion while allowing account root to bypass retention if necessary. I chose it over COMPLIANCE mode to avoid an irreversible retention commitment during the project.
+- **Apply timing: automatically after merge to `main`.** A push to `main` runs Plan and Policy first; Apply uses the saved plan only when both pass. I chose not to add a second, post-merge manual approval gate; the review boundary is before merge.
+- **AWS accounts: one account.** The workload, evidence vault, and CloudTrail share an account, with separate buckets, keys, and scoped roles. A separate evidence account would isolate evidence better, but adds cross-account setup that I deferred for the 30-day capstone.
+- **Terraform vs. policy: use both for addressed gaps.** Terraform configures the AWS safeguards for GAP-01/02/03/04/05/07, and Rego rejects plans that violate those requirements. I have no policy-only gap; GAP-06 and GAP-08 remain deferred in both Terraform and policy.
+
 I focused first on the following Gaps: 
 - (GAP-01/02) Encryption;
 - (GAP-03) Protecting data in transit; 
@@ -47,63 +56,32 @@ The evidence vault and CloudTrail logs are separate from the application data. T
 
 ## CI identity, signed evidence, and OSCAL traceability
 
+<details>
+<summary>Expand CI, evidence, and OSCAL details</summary>
+
 The `grc-gate.yml` workflow handles pull requests, trusted `pull_request_target` collector events, and pushes to `main`.
 
-On a pull request, the workflow creates an offline Terraform plan and runs tests, a compliant fixture, and regression cases for the six implemented policies: GAP-01 through GAP-05 and GAP-07. It also checks GAP-04 against the PR plan. The offline plan doesn't include some AWS-computed values, so the other five policies are tested against the fixture and regression cases rather than that plan. GAP-06 and GAP-08 aren't implemented. PR jobs have no AWS credentials or `id-token: write`, and they skip Apply. The required `pull-request-check` fails if planning, policy tests, the GAP-04 plan check, or evidence artifact creation fails.
+**Pull requests:** The workflow creates an offline Terraform plan and tests all six implemented policies with fixtures and regression cases; GAP-04 is also checked against the offline plan. Since that plan lacks some AWS-computed values, the other policies are not treated as full plan checks on PRs. PR jobs have no AWS credentials or `id-token: write` and cannot Apply. A separate collector uses trusted `main` code to validate and sanitize the PR artifact, then signs and uploads it under the PR prefix; it never runs PR code. It posts `pr-evidence-collector` to the PR head SHA so branch protection can require both checks.
 
-A separate `pull_request_target` job uses trusted `main` code and waits for the matching PR run. It downloads only that run's bounded artifact, checks and sanitizes it without checking out or running PR code, then signs and uploads the record under the PR prefix. It posts the `pr-evidence-collector` status to the PR head SHA, so branch protection can require both the policy check and evidence upload.
+**Merged changes:** A push to `main` creates and saves a fresh plan for that commit. The workflow runs the full policy suite against that plan, and Apply uses the same saved plan only when the policy gate passes. It then verifies the API, captures sanitized configuration evidence, signs the bundle with Cosign, and uploads it. Signing or upload failure fails the run; successful evidence upload cannot turn a failed policy gate or Apply into a pass.
 
-After a merge, a push to protected `main` creates a new plan for the merged commit. The workflow saves that plan, exports that same plan to temporary JSON, and runs the full Rego suite, compliant fixture, regressions, and Conftest checks against it. Apply can run only if the policy gate passes, and it uses the saved plan on the same runner. The workflow then verifies the API. Trusted main runs keep sanitized evidence if policy or Apply fails, while preserving the failed run status.
+Trusted-main run [#53](https://github.com/TNew18/cgep-app-starter/actions/runs/52784787128) on commit `03e9d8b878acf0abdf20d3db10b5b3e5f59c3ce9` passed Plan, Policy, Apply, API verification, evidence capture, Sign, and Upload. I downloaded the exact archive, checksum, signature bundle, and receipt versions from `main/52784787128/1/`; the SHA-256 matched, Cosign verified against the workflow's main-branch identity and GitHub OIDC issuer, and each version had active 60-day GOVERNANCE retention. The API smoke test confirmed both synchronous write paths without giving CI read access to patient records or attachments.
 
-Run #50 completed all trusted-main stages successfully. The smoke test returned successful responses for the DynamoDB-only request and the S3 attachment request. It checks the table's encryption configuration but deliberately doesn't read back table items or S3 objects; those reads would grant the CI role access to patient records or attachment contents.
+The signed archive contains a sanitized manifest, policy results, plan action counts, and reviewed configuration-only evidence. It excludes Terraform state, raw plans, credentials, request bodies, patient data, and unreviewed runner files. The run summary and version receipt identify the S3 object keys and version IDs.
 
-The signed archive contains a sanitized `manifest.json`, policy results, safe plan action counts, and reviewed configuration-only evidence when available. PR records also include the source run and attempt, PR number, source and merge SHAs, tool versions, and the fact that Apply was skipped. The archive leaves out Terraform state, raw plans, credentials, request bodies, and unreviewed runner files.
+`terraform/oidc-trust.tf` separates deployment, main-evidence, and PR-evidence roles. The main roles trust `refs/heads/main`; the PR evidence writer trusts only the protected `pr-evidence` GitHub environment. The deployment role is limited to the Terraform state/lock and reviewed operations; the evidence writers are scoped to their assigned prefixes and KMS access. PR jobs receive no AWS credentials.
 
-Cosign keyless-signs the archive using the pinned installer and release, following [Sigstore's Cosign installation instructions](https://docs.sigstore.dev/cosign/system_config/installation/). The workflow uploads the archive, checksum, signature bundle, and version receipt to `main/<run-id>/<attempt>/` or `pr/<source-run-id>/<attempt>/` in the private vault. The receipt records the S3 version IDs for the uploaded files. Since the receipt can't include its own version ID, the workflow prints that ID in the matching Actions run summary. A signing or upload failure fails the workflow; a successful upload doesn't turn a failed policy check or Apply into a pass.
-
-For run #50, I downloaded the versioned objects from `main/52783090647/1/`, recomputed the archive SHA-256, and verified the Cosign bundle against the `grc-gate.yml` main-branch identity and GitHub's OIDC issuer. The receipt was complete and recorded the object version IDs. I checked the retention on the four exact versions; each has active 60-day GOVERNANCE retention.
-
-`terraform/oidc-trust.tf` creates three roles: one for deployments from `main`, one that writes evidence under `main/*`, and one that writes under `pr/*`. The main roles trust the configured subject for `refs/heads/main`; the PR writer trusts only this repository's `pr-evidence` GitHub environment. All three use the `sts.amazonaws.com` audience.
-
-For the gate, protect `main` and require both `pull-request-check` and `pr-evidence-collector` before merging. Create the `pr-evidence` environment in repository settings. To create the OIDC roles from a trusted AWS session:
-
-```bash
-gh api repos/OWNER/REPO --jq '"owner_id=\(.owner.id) repository_id=\(.id)"'
-terraform -chdir=terraform init -input=false
-terraform -chdir=terraform plan -input=false \
-  -target=aws_iam_role.github_actions \
-  -target=aws_iam_role.github_evidence_main \
-  -target=aws_iam_role_policy.github_evidence_main \
-  -target=aws_iam_role.github_evidence_pr \
-  -target=aws_iam_role_policy.github_evidence_pr \
-  -var='github_repository=OWNER/REPO' \
-  -var='github_owner_id=OWNER_ID' \
-  -var='github_repository_id=REPOSITORY_ID' \
-  -out=oidc-bootstrap.tfplan
-terraform -chdir=terraform show oidc-bootstrap.tfplan
-terraform -chdir=terraform apply -input=false oidc-bootstrap.tfplan
-gh variable set AWS_ROLE_ARN --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw github_actions_role_arn)"
-gh variable set AWS_EVIDENCE_MAIN_ROLE_ARN --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw github_evidence_main_role_arn)"
-gh variable set AWS_EVIDENCE_PR_ROLE_ARN --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw github_evidence_pr_role_arn)"
-gh variable set AWS_REGION --repo OWNER/REPO --body us-east-1
-gh variable set VAULT --repo OWNER/REPO --body "$(terraform -chdir=terraform output -raw evidence_bucket)"
-gh variable set OIDC_OWNER_ID --repo OWNER/REPO --body OWNER_ID
-gh variable set OIDC_REPOSITORY_ID --repo OWNER/REPO --body REPOSITORY_ID
-```
-
-Review the targeted plan before applying. These roles depend on the evidence bucket and KMS key already existing. Then set the role ARNs, vault name, Region, and OIDC IDs as repository variables.
-
-`terraform/github-actions-deployment-policy.tf` defines an inline policy limited to the Terraform state and lock file plus the operations in the reviewed plan. It does not grant workload-resource deletion; `s3:DeleteObject` is limited to the state lock. Terraform validation passed, and run #50's plan reported zero resource changes. I applied the policy updates with the privileged `cgep-labs` profile; the GitHub deployment role now has the matching policy. Changes to this permission policy still require a privileged apply because the role cannot modify its own policy. PR jobs do not get AWS credentials. The two evidence writers can only write to their assigned S3 prefixes and have narrowly scoped KMS data-key access. Only the collector gets OIDC permission for `pull_request_target`, and it runs trusted `main` code inside the protected `pr-evidence` environment—not code from the PR.
-
-`oscal/components/acme-health-intake.json` cites four implemented requirements from the project's HIPAA crosswalk and traces them to GAP-01/02/03/04/05/07 and their policies. `oscal/profiles/cge-p-minimum.json` selects those controls. The status properties distinguish what is configured in source from what has been verified live. I validated the component with Trestle 3.11.0 in a temporary Trestle workspace, and it passed model validation. This is a project-maintained crosswalk, not an official HIPAA OSCAL catalog, and the component is not a compliance attestation.
+The OSCAL component and profile trace selected HIPAA controls to the project-maintained crosswalk. Trestle 3.11.0 validates the component model; it does not connect the component to vault objects. The component has no evidence `href` links, and its status properties still say live evidence is pending; verify current evidence through the Actions summary and receipt. This crosswalk is not an official HIPAA catalog, and the component is not a compliance attestation.
 
 ## Verification and evidence handling
 
 - Run `make policy-test` to run the six Rego policies' unit tests, the checked-in synthetic plan, and regression cases. To test a real plan, export the JSON from the same saved binary plan and run `make policy-test PLAN_JSON=terraform/plan.json`. Review the plan before applying it; passing policy tests doesn't replace that review.
-- `bash test/intake.sh` passed both synthetic requests in run #50. It checks the HTTP response, returned submission ID, status, and DynamoDB encryption configuration. Because the handler completes its synchronous `PutItem` and optional `PutObject` before returning success, the test confirms both write paths completed; it does not independently read stored records or attachments. The earlier KMS denial was fixed. `make audit-test` passed: the evidence vault has the 60-day GOVERNANCE default and CloudTrail delivered a non-empty log object.
+- `bash test/intake.sh` passed both synthetic requests in run #53. It checks the HTTP response, returned submission ID, status, and DynamoDB encryption configuration. Because the handler completes its synchronous `PutItem` and optional `PutObject` before returning success, the test confirms both write paths completed; it does not independently read stored records or attachments. The earlier KMS denial was fixed. `make audit-test` passed: the evidence vault has the 60-day GOVERNANCE default and CloudTrail delivered a non-empty log object.
 - Before applying anything, check the AWS account, `us-east-1` Region, S3 backend bucket/key, and Terraform workspace. Read the plan and make sure it updates the existing application instead of creating a second stack or unexpectedly destroying/replacing resources.
 - Terraform plans can contain sensitive values in plaintext. Keep binary/JSON plans and state files local; don't commit or upload them. The repository ignores `plan.json`, `*.tfplan`, and state artifacts. Redact evidence before sharing it.
-- Run #50's signed evidence bundle contains the sanitized plan summary, policy results, and reviewed configuration-only evidence. It excludes Terraform state, raw plans, credentials, request bodies, and patient data.
+- Run #53's signed evidence bundle contains the sanitized plan summary, policy results, and reviewed configuration-only evidence. It excludes Terraform state, raw plans, credentials, request bodies, and patient data.
+
+</details>
 
 ## Trade-offs made
 
