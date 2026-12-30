@@ -62,25 +62,9 @@ This fork preserves the patient-intake workload and adds a HIPAA-mapped Terrafor
 
 ## Grader verification
 
-1. Run `terraform fmt -check -recursive` and `terraform validate` from `terraform/` after initialization.
-2. Run `make policy-test` to execute Rego tests and synthetic regressions. To check a Terraform saved plan, export it to JSON and run `make policy-test PLAN_JSON=terraform/plan.json`.
-3. Review the OSCAL traceability chain: [HIPAA catalog](oscal/catalogs/hipaa-security-rule.json), [minimum profile](oscal/profiles/cge-p-minimum.json), and [component definition](oscal/components/acme-health-intake.json).
-4. Review [the CGE-P workflow](.github/workflows/grc-gate.yml). Pull requests run a credentialless offline Terraform plan, the unit/fixture/regression suite for all six implemented policies (GAP-01 through GAP-05 and GAP-07), and a Conftest check of GAP-04 against that offline plan. GAP-06 and GAP-08 are deferred. A trusted `pull_request_target` collector waits for the run, sanitizes its artifact without executing PR code, then signs and uploads the evidence. It posts a separate `pr-evidence-collector` commit status to the PR head SHA; require both it and `pull-request-check` on `main`. Pushes to protected `main` re-plan the merged SHA, run all six policies against that plan, apply the same saved plan only after the gate passes, verify the API, sign evidence with Cosign, and upload versioned artifacts. Bootstrap the GitHub OIDC roles from a trusted AWS session as described in [WRITEUP.md](WRITEUP.md). Configure repository variables `AWS_ROLE_ARN`, `AWS_EVIDENCE_MAIN_ROLE_ARN`, `AWS_EVIDENCE_PR_ROLE_ARN`, `AWS_REGION`, `VAULT`, `OIDC_OWNER_ID`, and `OIDC_REPOSITORY_ID`; attach a separately reviewed least-privilege deployment policy to `AWS_ROLE_ARN`.
-5. After an approved deployment, capture and verify configuration-only evidence with `scripts/capture-evidence.sh` and `scripts/verify-evidence.sh`. Do not upload Terraform state, plan files, or patient data.
+1. **Terraform:** Run `terraform -chdir=terraform fmt -check -recursive`. The workflow's successful **Plan** step also runs `init`, `validate`, and a credentialless offline plan.
 
-To validate and then apply one local saved plan (after Terraform is initialized and AWS credentials are configured):
-
-```bash
-umask 077
-export TF_VAR_github_repository=OWNER/REPO
-export TF_VAR_github_owner_id=OWNER_ID
-export TF_VAR_github_repository_id=REPOSITORY_ID
-terraform -chdir=terraform plan -input=false -out=tfplan
-terraform -chdir=terraform show -json tfplan > terraform/plan.json
-make policy-test PLAN_JSON=terraform/plan.json
-# After reviewing the plan and a passing gate:
-terraform -chdir=terraform apply -input=false tfplan
-```
-
-The repository's Terraform backend is configured in [terraform/backend.tf](terraform/backend.tf). Confirm its account, Region, key, and workspace before any apply. The local HIPAA OSCAL catalog is a project crosswalk, not an official OSCAL publication or a compliance certification.
-│   ├── outputs.tf
+2. **Policies:** Run `make policy-test`. It tests all six implemented policies with unit tests, a compliant fixture, and regression cases. In PRs, only GAP-04 is evaluated against the offline Terraform plan; the other policies are tested against fixtures. For a reviewed saved plan, export its JSON and run `make policy-test PLAN_JSON=terraform/plan.json`.
+3. **OSCAL:** Follow the traceability chain through the [HIPAA crosswalk](oscal/catalogs/hipaa-security-rule.json), [profile](oscal/profiles/cge-p-minimum.json), and [component](oscal/components/acme-health-intake.json). The crosswalk is project-maintained, not an official HIPAA catalog; see [WRITEUP.md](WRITEUP.md) for validation status.
+4. **Workflow and PRs:** Review [grc-gate.yml](.github/workflows/grc-gate.yml). Confirm `pull-request-check` passed and `pr-evidence-collector` actually ran and passed; a skipped or neutral collector is not evidence. Require both checks on `main`. Confirm the repo history contains a merged green PR and a separate PR blocked specifically by GAP-04.
+5. **Live evidence:** After an approved deployment, use `scripts/capture-evidence.sh` and `scripts/verify-evidence.sh`. Check the Actions run summary for the prefix and receipt version, then verify the signed bundle in S3. Never upload Terraform state, raw plans, credentials, or patient data. Current implementation and live-verification gaps are documented in [WRITEUP.md](WRITEUP.md).
